@@ -24,6 +24,7 @@ const app = createApp({
   boxes: new BoxRepository(pool, photos),
   analysisAvailable,
   retryAnalysis: (clientId, id) => analysisQueue.retry(clientId, id),
+  upgradeIndicators: clientId => analysisQueue.upgradeIndicators(clientId),
   authHandler: toNodeHandler(auth),
   userId: async request => (await auth.api.getSession({ headers: fromNodeHeaders(request.headers) }))?.user.id || null,
   healthy: async () => { await pool.query('SELECT 1'); },

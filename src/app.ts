@@ -1,6 +1,7 @@
 import { addRecords, listBoxes, claimGuestRecords, getOwner, type BoxRecord, type NewRecord } from './store.js';
 import { getSyncState, initSync, kickSync, onSyncChange, signInGoogle, signOut, retryPhotoAnalysis, recoverPhoto, type SyncState } from './sync.js';
 import { analysisLabels, isAnalysisResult, visibleObservation } from './analysis.js';
+import { indicatorLabels, indicatorCaption } from './indicators.js';
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -310,6 +311,20 @@ function renderAnalysis(record: BoxRecord) {
   element('analysis-summary').textContent = result?.summary || '';
   element('analysis-summary').hidden = !result;
   element('analysis-meta').textContent = result ? `Gerada em ${dateFormat.format(new Date(result.analyzedAt))} · Qualidade da foto: ${result.photoQuality}.` : '';
+  const ratings = element('indicator-grid'); ratings.replaceChildren();
+  element('indicator-pending').hidden = Boolean(result?.indicators);
+  for (const key of Object.keys(indicatorLabels) as (keyof typeof indicatorLabels)[]) {
+    const rating = result?.indicators?.[key];
+    if (!rating) continue;
+    const card = document.createElement('article'); card.className = 'indicator-card';
+    const title = document.createElement('h4'); title.textContent = indicatorLabels[key];
+    const badge = document.createElement('span'); badge.className = `indicator-score ${rating.status === 'assessed' ? `score-${rating.score}` : 'score-unknown'}`;
+    badge.textContent = indicatorCaption(rating);
+    const evidence = document.createElement('p'); evidence.textContent = rating.evidence;
+    card.append(title, badge, evidence);
+    if (rating.limitation) { const limit = document.createElement('small'); limit.textContent = rating.limitation; card.append(limit); }
+    ratings.append(card);
+  }
   const fields = element('analysis-fields');
   fields.replaceChildren();
   for (const key of Object.keys(analysisLabels) as (keyof typeof analysisLabels)[]) {

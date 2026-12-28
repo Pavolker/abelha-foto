@@ -37,7 +37,7 @@ As migrações são aditivas e não removem fichas nem fotos. Na primeira abertu
 
 ## Verificação real
 
-Passaram 15 testes do frontend e 19 do backend, incluindo PostgreSQL real descartável. Cobrem preservação de fotos, sincronização de metadados incrementais, concorrência entre workers, resposta atrasada, isolamento entre clientes, limite diário, migração repetida, acesso à nova tentativa e respostas incompletas/inválidas. A ficha foi conferida no navegador com resultados fictícios apenas em um servidor local de testes, fora do repositório de produção.
+Passaram 17 testes do frontend e 22 do backend, incluindo PostgreSQL real descartável. Cobrem preservação de fotos, sincronização de metadados incrementais, concorrência entre workers, resposta atrasada, isolamento entre clientes, limite diário, migração repetida, acesso à nova tentativa e respostas incompletas/inválidas. A ficha foi conferida no navegador com resultados fictícios apenas em um servidor local de testes, fora do repositório de produção.
 
 Na validação de 28/12/2026, a primeira chamada respondeu HTTP 429 com `credit_balance_exhausted`. A fila parou na primeira tentativa de cada ficha. Após o responsável recarregar os créditos, as quatro fotos reais foram reenviadas pelo botão do próprio aplicativo e receberam análises concluídas. As fichas e fotos continuaram com os mesmos números, de 001 a 004.
 
@@ -55,3 +55,16 @@ Após a primeira publicação, foi observada no Safari a falha das fotos 001, 00
 Uma falha de carregamento dispara a recuperação autenticada da cópia do servidor. A operação substitui somente os bytes locais da foto; não cria ficha, não muda numeração, proprietário, análise ou cursor, e não faz nova chamada de IA. Requisições simultâneas da mesma foto são agrupadas, com no máximo duas tentativas por foto por abertura do app. A foto existente permanece intacta se a rede ou a validação da resposta falhar. A recuperação exige que a ficha já esteja sincronizada e pertença à conta atual. As primeiras oito miniaturas são carregadas sem lazy loading.
 
 Os testes adicionais cobrem migração v2→v3, recuperação com preservação de metadados, atualizações repetidas, falha de rede, resposta inválida e isolamento de contas. A validação final deve incluir a galeria e a foto ampliada no Safari, inclusive após recarregar a página.
+
+
+## Indicadores com escala — rubrica external-1
+
+A ficha apresenta nove indicadores: integridade do corpo, encaixe dos módulos, condição da tampa, integridade visual do apoio, passagem da entrada, acesso imediato à entrada, cobertura de proteção, legibilidade da identificação e qualidade da fotografia. A escala é 3/Bom, 2/Regular e 1/Ruim. Estados não avaliável e não aplicável têm score nulo, com motivo; nunca são zero nem entram em média. Não há nota geral nem nota de saúde da colônia. O modelo recebe os critérios específicos de cada nível em `server/src/indicators.ts`.
+
+Oito indicadores são avaliados pelo modelo. A nota auxiliar da fotografia é derivada da qualidade da imagem informada na análise (boa=3, limitada=2, insuficiente=1). Quando a caixa não é identificável ou a foto é insuficiente, os oito indicadores externos ficam não avaliáveis. Cada nota inclui evidência e eventual limitação; câmera, cadastro e sincronização não exigem formulário adicional.
+
+O JSON mantém schemaVersion 1, com extensão rubricVersion 1 e indicadores, para compatibilidade com as fichas antigas. Na primeira sincronização da versão com indicadores, o cliente solicita a avaliação das fichas antigas da própria conta. O servidor usa uma marca persistente por ficha para impedir reavaliações automáticas repetidas, inclusive entre aparelhos. O endpoint autenticado `POST /api/boxes/analysis/upgrade` exige origem e proprietário e respeita os limites existentes. Fotos novas já recebem a rubrica.
+
+A atualização da rubrica faz uma nova análise da foto e consome a API autorizada; não cria outra caixa nem refaz a fotografia. As observações anteriores permanecem disponíveis enquanto as notas são geradas e também se houver falha. A nova avaliação substitui o resultado corrente quando concluída. Uma falha não provoca uma nova solicitação automática da rubrica por outro aparelho; o botão de tentativa manual continua disponível. A fila mantém os limites diários e de tentativas.
+
+Os testes cobrem estados nulos, rejeição de nota zero, foto insuficiente, preservação de foto/número/conta, compatibilidade com fichas antigas, atualização única no banco e preservação do resultado anterior em falha. A interface foi conferida em prévia local com dados fictícios. A aplicação real às quatro caixas será conferida após a publicação.

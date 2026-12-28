@@ -1,25 +1,39 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { OpenAIPhotoAnalyzer, AnalysisError, parseVisualAnalysis } from '../dist/analysis.js';
+import { OpenAIPhotoAnalyzer, AnalysisError, parseVisualAnalysis, parseScoredAnalysis } from '../dist/analysis.js';
 
 const visual = () => ({ boxVisible: true, photoQuality: 'boa', summary: 'Caixa retangular de madeira aparente.', fields: {
   shape: { value: 'Retangular', confidence: 'alta', evidence: 'Faces externas retas visíveis.' },
   material: null, colors: null, entrance: null, visibleModules: null, cover: null, support: null, externalCondition: null, visibleMarkings: null,
 }, notes: ['A foto mostra apenas o exterior.'] });
+const ratings = () => Object.fromEntries(['bodyIntegrity','moduleFit','lidCondition','supportIntegrity','entranceObstruction','entranceAccess','coverCondition','labelLegibility'].map(key=>[key,{status:'assessed',score:3,evidence:'Componente íntegro na região visível.',limitation:null}]));
+const scored = () => ({...visual(),indicators:ratings()});
 test('Contrato de visão: foto privada enviada como bytes, saída validada e sem persistência da resposta', async () => {
   let request;
   const analyzer = new OpenAIPhotoAnalyzer('local-fixture-only', 'gpt-5.4-mini', async (_url, init) => {
     request = JSON.parse(init.body);
-    return Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(visual()) }] }] });
+    return Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(scored()) }] }] });
   });
   const result = await analyzer.analyze(Buffer.from('local-photo'));
   assert.equal(result.fields.shape.value, 'Retangular');
   assert.equal(result.fields.entrance, null);
   assert.equal(result.schemaVersion, 1);
+  assert.equal(result.rubricVersion,1); assert.equal(result.indicators.bodyIntegrity.score,3);
   assert.equal(request.store, false);
   assert.equal(request.text.format.strict, true);
   assert.match(request.input[0].content[1].image_url, /^data:image\/jpeg;base64,/);
   assert.ok(!JSON.stringify(request).includes('https://railway'));
+});
+test('Notas desconhecidas são nulas; foto insuficiente não recebe nota boa de conservação',()=>{
+  const data=scored();data.indicators.moduleFit={status:'not_applicable',score:3,evidence:'Corpo único visível.',limitation:null};
+  data.indicators.coverCondition={status:'not_evaluable',score:1,evidence:'Telhado fora do enquadramento.',limitation:'Não é possível ver o abrigo.'};
+  const result=parseScoredAnalysis(data);
+  assert.equal(result.indicators.moduleFit.score,null);assert.equal(result.indicators.coverCondition.score,null);
+  const insufficient=parseScoredAnalysis({...scored(),photoQuality:'insuficiente'});
+  assert.equal(insufficient.indicators.bodyIntegrity.status,'not_evaluable');assert.equal(insufficient.indicators.bodyIntegrity.score,null);
+  assert.equal(insufficient.indicators.imageQuality.score,1);
+  const invalid=scored();invalid.indicators.bodyIntegrity.score=0;assert.throws(()=>parseScoredAnalysis(invalid));
+  assert.throws(()=>parseScoredAnalysis(visual()));
 });
 test('Foto insuficiente nunca produz campos preenchidos; espécie é recusada pelo contrato', () => {
   const noBox = parseVisualAnalysis({ ...visual(), boxVisible: false });
@@ -112,6 +126,17 @@ test('Fila PostgreSQL: repetição, cursores, limites e isolamento', { skip: !da
     await t.test('Migração repetida preserva fichas e resultados',async () => {
       await migrate(pool,auth);
       assert.equal((await boxes.list(a,'0')).boxes.find(box => box.id===first.id).analysisStatus,'completed');
+    });
+    await t.test('Upgrade das notas é único por ficha e conta, preserva observações anteriores mesmo em falha',async()=>{
+      assert.equal(await queue.upgradeIndicators(a),1);
+      assert.equal(await queue.upgradeIndicators(a),0);
+      assert.equal((await boxes.list(b,'0')).boxes[0].analysisStatus,'completed');
+      const before=(await boxes.list(a,'0')).boxes.find(box=>box.id===first.id);
+      assert.equal(before.analysis.fields.shape.value,'Retangular');assert.equal(before.analysisStatus,'queued');
+      const job=await queue.claim();assert.equal(job.id,first.id);
+      await queue.finish(job,null,new AnalysisError('billing'));
+      assert.equal((await boxes.list(a,'0')).boxes.find(box=>box.id===first.id).analysis.fields.shape.value,'Retangular');
+      assert.equal(await queue.upgradeIndicators(a),0);
     });
   } finally { await pool.end(); await admin.query(`DROP SCHEMA ${schema} CASCADE`); await admin.end(); }
 });

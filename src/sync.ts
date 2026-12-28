@@ -4,11 +4,12 @@ import { synchronize, prepareAnalysisSync, recoverSyncedPhoto, type CloudBox, ty
 export interface Account { id: string; email: string; name: string }
 export interface SyncState {
   analysisAvailable: boolean;
+  indicatorsAvailable: boolean;
   account: Account | null; available: boolean; status: 'local' | 'syncing' | 'synced' | 'offline' | 'error' | 'unavailable';
   pending: number; message: string;
   reconnectRequired?: boolean;
 }
-let state: SyncState = { analysisAvailable: false, account: null, available: false, status: 'local', pending: 0, message: 'Entre para ver suas fichas em outros aparelhos.' };
+let state: SyncState = { analysisAvailable: false, indicatorsAvailable: false, account: null, available: false, status: 'local', pending: 0, message: 'Entre para ver suas fichas em outros aparelhos.' };
 let running: Promise<void> | undefined;
 let queued = false;
 const subscribers = new Set<(state: SyncState, recordsChanged: boolean) => void>();
@@ -32,6 +33,12 @@ async function api(path: string, init: RequestInit = {}, ownerId?: string, timeo
   return response;
 }
 const transport = (ownerId: string): SyncTransport => ({
+  async upgradeIndicators() {
+    if (!state.indicatorsAvailable || await getMeta<number>(`indicatorRubric:${ownerId}`) === 1) return;
+    const result = await (await api('boxes/analysis/upgrade', { method: 'POST' }, ownerId)).json() as { queued?: number; rubricVersion?: number };
+    if (result.rubricVersion !== 1 || !Number.isInteger(result.queued) || result.queued! < 0) throw new Error('Resposta de indicadores inválida.');
+    if (result.queued! < 50) await setMeta(`indicatorRubric:${ownerId}`, 1);
+  },
   async upload(record: BoxRecord) {
     const response = await api(`boxes/${record.id}`, { method: 'PUT', headers: { 'Content-Type': 'image/jpeg', 'X-Box-Created-At': record.createdAt, 'X-Box-Number': String(record.number) }, body: record.photo }, ownerId);
     return await response.json() as CloudBox;
@@ -51,11 +58,11 @@ async function readSession(): Promise<Account | null> {
 export async function initSync() {
   try {
     if (!navigator.onLine) throw new Error('Sem conexão.');
-    const config = await (await api('config', {}, undefined, 2000)).json() as { syncAvailable?: boolean; analysisAvailable?: boolean };
+    const config = await (await api('config', {}, undefined, 2000)).json() as { syncAvailable?: boolean; analysisAvailable?: boolean; indicatorRubricVersion?: number };
     if (!config.syncAvailable) throw new Error('Sincronização em preparação.');
     const account = await readSession();
     if (account) await prepareAnalysisSync(account.id);
-    state = { ...state, analysisAvailable: Boolean(config.analysisAvailable), account, available: true, status: account ? 'syncing' : 'local', message: account ? 'Conectando suas fichas…' : 'Entre para ver suas fichas em outros aparelhos.' };
+    state = { ...state, analysisAvailable: Boolean(config.analysisAvailable), indicatorsAvailable: config.indicatorRubricVersion === 1, account, available: true, status: account ? 'syncing' : 'local', message: account ? 'Conectando suas fichas…' : 'Entre para ver suas fichas em outros aparelhos.' };
     await setMeta('lastAccount', account);
     setOwner(account?.id || '');
   } catch {

@@ -14,6 +14,7 @@ export interface AppOptions {
   healthy: () => Promise<void>;
   analysisAvailable?: boolean;
   retryAnalysis?: (clientId: string, id: string) => Promise<boolean>;
+  upgradeIndicators?: (clientId: string) => Promise<number>;
 }
 const idSchema = z.string().uuid();
 const captureDate = z.string().datetime({ offset: true });
@@ -31,7 +32,7 @@ export function createApp(options: AppOptions) {
     try { await options.healthy(); response.json({ ok: true }); }
     catch { response.status(503).json({ ok: false }); }
   });
-  app.get('/api/config', (_request, response) => response.json({ syncAvailable: options.googleConfigured, analysisAvailable: Boolean(options.analysisAvailable) }));
+  app.get('/api/config', (_request, response) => response.json({ syncAvailable: options.googleConfigured, analysisAvailable: Boolean(options.analysisAvailable), indicatorRubricVersion: options.analysisAvailable && options.upgradeIndicators ? 1 : null }));
   app.all('/api/auth/*splat', options.authHandler);
 
   app.use('/api/boxes', async (request, response, next) => {
@@ -85,6 +86,11 @@ export function createApp(options: AppOptions) {
       if (!changed) { response.status(409).json({ error: 'A ficha não está aguardando nova tentativa.' }); return; }
       response.status(202).json({ queued: true });
     } catch (error) { next(error); }
+  });
+  app.post('/api/boxes/analysis/upgrade', rateLimit({ windowMs: 60_000, limit: 3, keyGenerator: (_request, response) => response.locals.clientId as string, standardHeaders: 'draft-8', legacyHeaders: false }), async (_request, response, next) => {
+    if (!options.analysisAvailable || !options.upgradeIndicators) { response.status(503).json({ error: 'Os indicadores ainda não estão disponíveis.' }); return; }
+    try { response.status(202).json({ queued: await options.upgradeIndicators(response.locals.clientId), rubricVersion: 1 }); }
+    catch (error) { next(error); }
   });
   app.use((_request, response) => response.status(404).json({ error: 'Caminho não encontrado.' }));
   app.use((error: unknown, _request: Request, response: Response, _next: NextFunction) => {

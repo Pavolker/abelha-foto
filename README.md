@@ -4,7 +4,7 @@ Uma foto cria a ficha, com número e data automáticos. A câmera continua abert
 
 Nesta branch, o acesso opcional com Google e a sincronização estão implementados em Node.js/TypeScript + PostgreSQL + bucket privado no Railway. A infraestrutura e as credenciais Google já estão configuradas; a interface com sincronização está publicada e o login real e a sincronização de quatro fotos entre celular e computador foram conferidos. Veja [a arquitetura, a configuração e o que foi testado](docs/SINCRONIZACAO.md).
 
-O estágio 2 acrescenta preenchimento visual da ficha em segundo plano, com campos desconhecidos preservados e confiança indicada. As quatro fotos reais já foram analisadas. Veja [os campos, limites e validação da análise real](docs/ANALISE-FOTOS.md).
+O estágio 2 acrescenta preenchimento visual da ficha em segundo plano, com campos desconhecidos preservados e confiança indicada. As quatro fotos reais já foram analisadas. A ficha agora inclui indicadores externos com notas 3/Bom, 2/Regular, 1/Ruim e estados não avaliável/não aplicável. Veja [os campos, limites e validação da análise real](docs/ANALISE-FOTOS.md).
 
 Repositório: https://github.com/Pavolker/abelha-foto
 

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { indicatorsSchema, indicatorInstructions, normalizeIndicators, type Indicators } from './indicators.js';
 
 const observation = z.object({
   value: z.string().min(1).max(240),
@@ -17,7 +18,8 @@ export const visualSchema = z.object({
   notes: z.array(z.string().min(1).max(300)).max(5),
 }).strict();
 export type VisualAnalysis = z.infer<typeof visualSchema>;
-export type AnalysisResult = VisualAnalysis & { schemaVersion: 1; analyzedAt: string; model: string };
+export const scoredVisualSchema = visualSchema.extend({ indicators: indicatorsSchema }).strict();
+export type AnalysisResult = VisualAnalysis & { schemaVersion: 1; analyzedAt: string; model: string; rubricVersion?: 1; indicators?: Indicators };
 export type AnalysisStatus = 'queued' | 'processing' | 'completed' | 'failed';
 export type AnalysisErrorCode = 'billing' | 'unavailable' | 'invalid_response';
 export class AnalysisError extends Error {
@@ -43,11 +45,17 @@ Não infira espécie de abelha pelo modelo da caixa ou pela entrada. Não estime
 ocupação, população, produtividade, rainha, saúde, pragas, doenças, estrutura interna ou necessidade de manejo.
 Não dê diagnóstico nem recomendações de tratamento. Nada de afirmações de ausência quando a região não aparece.
 Se não houver caixa identificável ou a foto for insuficiente, todos os campos devem ser null.
-summary: descrição visual curta; notes: limitações específicas da foto, sem repetir campos ou instruções.`;
+summary: descrição visual curta; notes: limitações específicas da foto, sem repetir campos ou instruções.
+${indicatorInstructions}`;
 
 export function parseVisualAnalysis(value: unknown): VisualAnalysis {
   const parsed = visualSchema.parse(value);
   return normalizeVisualFields(parsed);
+}
+export function parseScoredAnalysis(value: unknown) {
+  const parsed = scoredVisualSchema.parse(value);
+  const normalized = normalizeVisualFields(parsed);
+  return { ...normalized, indicators: normalizeIndicators(parsed.indicators, parsed.boxVisible, parsed.photoQuality) };
 }
 export function normalizeVisualFields<T extends VisualAnalysis>(parsed: T): T {
   for (const key of Object.keys(parsed.fields) as (keyof typeof parsed.fields)[]) {
@@ -72,14 +80,14 @@ export class OpenAIPhotoAnalyzer implements PhotoAnalyzer {
         method: 'POST', signal: AbortSignal.timeout(90_000),
         headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: this.model, store: false, max_output_tokens: 4000,
+          model: this.model, store: false, max_output_tokens: 6500,
           reasoning: { effort: 'none' },
           instructions,
           input: [{ role: 'user', content: [
             { type: 'input_text', text: 'Preencha os dados visíveis desta caixa de abelhas. Uma foto, uma ficha.' },
             { type: 'input_image', image_url: `data:image/jpeg;base64,${photo.toString('base64')}`, detail: 'high' },
           ] }],
-          text: { format: { type: 'json_schema', name: 'bee_box_visual', strict: true, schema: z.toJSONSchema(visualSchema, { target: 'draft-7' }) } },
+          text: { format: { type: 'json_schema', name: 'bee_box_visual_scores', strict: true, schema: z.toJSONSchema(scoredVisualSchema, { target: 'draft-7' }) } },
         }),
       });
     } catch { throw new AnalysisError('unavailable', true); }
@@ -94,8 +102,8 @@ export class OpenAIPhotoAnalyzer implements PhotoAnalyzer {
       const output = body.output?.filter(item => item.type === 'message').flatMap(item => item.content || []);
       if (!output || output.some(item => item.type === 'refusal')) throw new Error('Resposta recusada');
       const text = output.filter(item => item.type === 'output_text').map(item => item.text || '').join('');
-      const parsed = parseVisualAnalysis(JSON.parse(text));
-      return { ...parsed, schemaVersion: 1, analyzedAt: new Date().toISOString(), model: this.model };
+      const parsed = parseScoredAnalysis(JSON.parse(text));
+      return { ...parsed, schemaVersion: 1, rubricVersion: 1, analyzedAt: new Date().toISOString(), model: this.model };
     } catch { throw new AnalysisError('invalid_response'); }
   }
 }

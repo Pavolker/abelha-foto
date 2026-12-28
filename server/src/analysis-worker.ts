@@ -53,7 +53,7 @@ export class AnalysisQueue {
     try {
       await tx.query('BEGIN'); await lockClient(tx, job.client_id);
       const retry = !result && error?.retryable && job.analysis_attempts < 3;
-      const saved = await tx.query(`UPDATE boxes SET analysis_status=$4,analysis_result=$5::jsonb,analysis_error=$6,
+      const saved = await tx.query(`UPDATE boxes SET analysis_status=$4,analysis_result=COALESCE($5::jsonb,analysis_result),analysis_error=$6,
         analysis_token=NULL,analysis_available_at=now()+interval '1 minute',
         version=nextval(pg_get_serial_sequence('boxes','version')),synced_at=now()
         WHERE client_id=$1 AND id=$2 AND analysis_token=$3 AND analysis_status='processing'`,
@@ -70,6 +70,22 @@ export class AnalysisQueue {
         analysis_available_at=now(),analysis_token=NULL,version=nextval(pg_get_serial_sequence('boxes','version')),synced_at=now()
         WHERE client_id=$1 AND id=$2 AND analysis_status='failed' RETURNING id`, [clientId, id]);
       await tx.query('COMMIT'); return Boolean(changed.rowCount);
+    } catch (error) { await tx.query('ROLLBACK').catch(() => {}); throw error; }
+    finally { tx.release(); }
+  }
+  async upgradeIndicators(clientId: string): Promise<number> {
+    const tx = await this.pool.connect();
+    try {
+      await tx.query('BEGIN'); await lockClient(tx, clientId);
+      // Existing observations remain visible while the requested rubric is
+      // evaluated. A successful upgrade is never automatically repeated.
+      const updated = await tx.query(`UPDATE boxes SET analysis_status='queued',analysis_error=NULL,analysis_attempts=0,analysis_rubric_requested=1,
+        analysis_available_at=now(),analysis_token=NULL,version=nextval(pg_get_serial_sequence('boxes','version')),synced_at=now()
+        WHERE client_id=$1 AND id IN (SELECT id FROM boxes WHERE client_id=$1
+          AND analysis_status IN ('completed','failed') AND analysis_result IS NOT NULL
+          AND analysis_rubric_requested<1 AND (analysis_result->>'rubricVersion') IS DISTINCT FROM '1'
+          ORDER BY number LIMIT 50)`, [clientId]);
+      await tx.query('COMMIT'); return updated.rowCount || 0;
     } catch (error) { await tx.query('ROLLBACK').catch(() => {}); throw error; }
     finally { tx.release(); }
   }

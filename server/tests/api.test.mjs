@@ -28,7 +28,7 @@ test('API real PostgreSQL: isolamento, repetição de envio, concorrência e fal
       async get(key) { return files.get(key); },
     };
     const queue = new AnalysisQueue(pool);
-    const app = createApp({ origin: 'http://localhost', googleConfigured: false, boxes: new BoxRepository(pool, photos), analysisAvailable: true, retryAnalysis: (owner,id) => queue.retry(owner,id), authHandler: toNodeHandler(auth), userId: async request => request.headers.cookie === 'test=a' ? a : request.headers.cookie === 'test=b' ? b : null, healthy: async () => { await pool.query('SELECT 1'); } });
+    const app = createApp({ origin: 'http://localhost', googleConfigured: false, boxes: new BoxRepository(pool, photos), analysisAvailable: true, retryAnalysis: (owner,id) => queue.retry(owner,id), upgradeIndicators:owner=>queue.upgradeIndicators(owner), authHandler: toNodeHandler(auth), userId: async request => request.headers.cookie === 'test=a' ? a : request.headers.cookie === 'test=b' ? b : null, healthy: async () => { await pool.query('SELECT 1'); } });
     server = await new Promise(resolve => { const handle = app.listen(0, '127.0.0.1', () => resolve(handle)); });
     const base = `http://127.0.0.1:${server.address().port}/api`;
     const jpeg = await sharp({ create: { width: 40, height: 30, channels: 3, background: '#84a18a' } }).jpeg().toBuffer();
@@ -96,6 +96,13 @@ test('API real PostgreSQL: isolamento, repetição de envio, concorrência e fal
       assert.equal((await fetch(endpoint,{method:'POST',headers:{...headers(a),Origin:'https://other.example'}})).status,403);
       assert.equal((await fetch(endpoint,{method:'POST',headers:headers(a)})).status,202);
       assert.equal((await fetch(endpoint,{method:'POST',headers:headers(a)})).status,409);
+    });
+    await t.test('Upgrade das notas só afeta a conta autenticada e exige origem correta',async()=>{
+      const endpoint=`${base}/boxes/analysis/upgrade`;
+      assert.equal((await fetch(endpoint,{method:'POST'})).status,401);
+      assert.equal((await fetch(endpoint,{method:'POST',headers:{...headers(a),Origin:'https://other.example'}})).status,403);
+      const response=await fetch(endpoint,{method:'POST',headers:headers(b)});
+      assert.equal(response.status,202);assert.equal((await response.json()).queued,0);
     });
   } finally {
     if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }

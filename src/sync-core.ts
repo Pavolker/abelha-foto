@@ -7,6 +7,7 @@ export interface SyncTransport {
   upload(record: BoxRecord): Promise<CloudBox>;
   list(cursor: string): Promise<CloudPage>;
   photo(id: string): Promise<Blob>;
+  upgradeIndicators?(): Promise<void>;
 }
 export async function recoverSyncedPhoto(ownerId: string, id: string, transport: Pick<SyncTransport, 'photo'>) {
   const local = await getBox(id, ownerId);
@@ -45,6 +46,7 @@ export async function synchronize(ownerId: string, transport: SyncTransport, cha
     await mergeSynced(receipt, undefined, ownerId);
     changed();
   }
+  if (transport.upgradeIndicators) await transport.upgradeIndicators();
   let cursor = await getMeta<string>(`cursor:${ownerId}`) || '0';
   for (;;) {
     const page = await transport.list(cursor);

@@ -1,3 +1,4 @@
+import { isIndicators, type Indicators } from './indicators.js';
 export const analysisLabels = {
   shape: 'Formato', material: 'Material aparente', colors: 'Cores visíveis', entrance: 'Entrada',
   visibleModules: 'Módulos externos visíveis', cover: 'Cobertura', support: 'Apoio',
@@ -9,6 +10,7 @@ export interface AnalysisResult {
   schemaVersion: 1; analyzedAt: string; model: string; boxVisible: boolean;
   photoQuality: 'boa' | 'limitada' | 'insuficiente'; summary: string;
   fields: Record<keyof typeof analysisLabels, Observation | null>; notes: string[];
+  rubricVersion?: 1; indicators?: Indicators;
 }
 export function visibleObservation(key: keyof typeof analysisLabels, field: Observation | null | undefined): Observation | null {
   if (!field || !/[\p{L}\p{N}]/u.test(field.value)
@@ -25,7 +27,9 @@ export function isAnalysisResult(value: unknown): value is AnalysisResult {
     || typeof data.analyzedAt !== 'string' || !Number.isFinite(Date.parse(data.analyzedAt))
     || !['boa','limitada','insuficiente'].includes(String(data.photoQuality)) || !short(data.summary, 600)
     || !Array.isArray(data.notes) || data.notes.length > 5 || !data.notes.every(note => short(note, 300))
-    || !data.fields || typeof data.fields !== 'object') return false;
+    || !data.fields || typeof data.fields !== 'object'
+    || (data.rubricVersion !== undefined && data.rubricVersion !== 1)
+    || (data.rubricVersion === 1 && !isIndicators(data.indicators))) return false;
   const fields = data.fields as Record<string, unknown>;
   return Object.keys(analysisLabels).every(key => {
     const observation = fields[key];
