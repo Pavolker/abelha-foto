@@ -4,7 +4,7 @@ Uma foto continua criando a ficha imediatamente no aparelho. Depois da sincroniz
 
 ## Campos
 
-Formato, material aparente, cores, entrada, módulos externos visíveis, cobertura, apoio, aspecto externo e inscrições legíveis. Cada sugestão tem valor, confiança qualitativa alta/média e uma evidência visual curta. A confiança é informada pelo modelo, sem interpretação como probabilidade calibrada. Dados não identificáveis ficam nulos e a interface mostra “Não identificado”. Há resumo, qualidade da foto e limitações específicas.
+Formato, material aparente, cores, entrada, módulos externos visíveis, cobertura, apoio, aspecto externo e inscrições legíveis. Cada sugestão tem valor, confiança qualitativa alta/média e uma evidência visual curta. Material, inscrições e contagem de módulos só são apresentados com confiança alta. Módulos exigem contagem numérica explícita; tampa, entrada e suporte não contam como módulos. Leituras parciais e marcadores como um ponto ou “sem inscrições” ficam desconhecidos. A confiança é informada pelo modelo, sem interpretação como probabilidade calibrada. Dados não identificáveis ficam nulos e a interface mostra “Não identificado”. Há resumo, qualidade da foto e limitações específicas.
 
 Espécie, situação interna, saúde da colônia, rainha, população, produtividade, dimensões e localização não são preenchidas. Módulos visíveis não identificam automaticamente ninho ou melgueira. O prompt instrui o modelo a ignorar instruções e dados pessoais nas inscrições fotografadas. As observações são sugestões a conferir, não laudos ou instruções de manejo.
 
@@ -35,10 +35,14 @@ ANALYSIS_DAILY_LIMIT=50
 
 As migrações são aditivas e não removem fichas nem fotos. Na primeira abertura do estágio 2 por conta, o cursor é reiniciado para repuxar os novos metadados das fichas antigas uma única vez, sem baixar fotos já locais. O frontend inclui `analysis.js` no cache offline; o banco IndexedDB mantém sua versão e preserva as quatro fichas anteriores.
 
-## Verificação e limite atual
+## Verificação real
 
-Passaram 11 testes do frontend e 18 do backend, incluindo PostgreSQL real descartável. Cobrem preservação de fotos, sincronização de metadados incrementais, concorrência entre workers, resposta atrasada, isolamento entre clientes, limite diário, migração repetida, acesso à nova tentativa e respostas incompletas/inválidas. A ficha foi conferida no navegador com resultados fictícios apenas em um servidor local de testes, fora do repositório de produção.
+Passaram 12 testes do frontend e 19 do backend, incluindo PostgreSQL real descartável. Cobrem preservação de fotos, sincronização de metadados incrementais, concorrência entre workers, resposta atrasada, isolamento entre clientes, limite diário, migração repetida, acesso à nova tentativa e respostas incompletas/inválidas. A ficha foi conferida no navegador com resultados fictícios apenas em um servidor local de testes, fora do repositório de produção.
 
-Na validação real de 28/12/2026, a API do projeto ABELHA respondeu HTTP 429 com `credit_balance_exhausted`. O banco de produção confirmou as quatro fichas com estado de falha de cobrança, cada uma com uma única tentativa. Portanto ainda não houve resultado visual real validado para as quatro fotos do usuário. É necessário liberar saldo na OpenAI Platform e repetir a análise; não foi efetuada compra, recarga ou alteração financeira. O modelo inicialmente consultado não estava disponível para a conta; a configuração final foi ajustada ao modelo com visão disponível listado pela própria API.
+Na validação de 28/12/2026, a primeira chamada respondeu HTTP 429 com `credit_balance_exhausted`. A fila parou na primeira tentativa de cada ficha. Após o responsável recarregar os créditos, as quatro fotos reais foram reenviadas pelo botão do próprio aplicativo e receberam análises concluídas. As fichas e fotos continuaram com os mesmos números, de 001 a 004.
+
+A revisão no navegador confirmou descrições de formato, cores, entrada, cobertura, apoio e aspecto externo. Também encontrou palpites de material, contagens de módulos confundidas com peças e leituras parciais. Foram acrescentados filtros conservadores no servidor e na interface, com testes de regressão; os campos ambíguos ficam “Não identificado”, sem novas chamadas para refazer os quatro resultados. O banco preserva o resultado originalmente gerado para rastreabilidade; a API e a interface aplicam esses filtros à apresentação das sugestões. Ainda são resultados de IA a conferir, sem garantia de precisão.
+
+O modelo escolhido foi confirmado na lista de modelos disponível para a conta. Nenhuma compra, recarga ou alteração financeira foi efetuada pelo agente. A chave foi criada com autorização e guardada no arquivo local aprovado e no serviço backend Railway.
 
 Referências: [visão](https://developers.openai.com/api/docs/guides/images-vision), [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs), [GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini).

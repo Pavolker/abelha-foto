@@ -35,6 +35,10 @@ colors: cores visíveis; entrance: formato e posição da entrada visível;
 visibleModules: apenas módulos externos claramente separáveis, nunca inferir ninho ou melgueira;
 cover: cobertura externa; support: apoio visível; externalCondition: apenas sinais físicos externos visíveis;
 visibleMarkings: transcreva SOMENTE inscrições legíveis da caixa, nunca nomes de pessoas, telefones ou outros dados pessoais.
+Para material, visibleModules e visibleMarkings, só preencha com confiança ALTA; caso contrário use null.
+Para visibleModules, value deve conter APENAS um número inteiro, contando corpos externos claramente separados.
+Tampa, entrada, suporte, tábuas e linhas de decoração não são módulos. Sem divisões estruturais inequívocas, use null.
+Para visibleMarkings, use null se não houver texto legível: nunca retorne pontos, “sem inscrições” ou leitura parcial.
 Não infira espécie de abelha pelo modelo da caixa ou pela entrada. Não estime dimensões sem escala, localização, idade,
 ocupação, população, produtividade, rainha, saúde, pragas, doenças, estrutura interna ou necessidade de manejo.
 Não dê diagnóstico nem recomendações de tratamento. Nada de afirmações de ausência quando a região não aparece.
@@ -43,6 +47,17 @@ summary: descrição visual curta; notes: limitações específicas da foto, sem
 
 export function parseVisualAnalysis(value: unknown): VisualAnalysis {
   const parsed = visualSchema.parse(value);
+  return normalizeVisualFields(parsed);
+}
+export function normalizeVisualFields<T extends VisualAnalysis>(parsed: T): T {
+  for (const key of Object.keys(parsed.fields) as (keyof typeof parsed.fields)[]) {
+    const field = parsed.fields[key];
+    if (!field) continue;
+    field.value = field.value.trim();
+    if (!/[\p{L}\p{N}]/u.test(field.value) || /^(?:n[aã]o\b|sem\b|ileg[ií]vel\b|indeterminado\b|desconhecido\b|n\/a\b)/i.test(field.value)
+      || (['material','visibleModules','visibleMarkings'].includes(key) && field.confidence !== 'alta')
+      || (key === 'visibleModules' && !/^[1-9]\d?$/.test(field.value))) parsed.fields[key] = null;
+  }
   if (!parsed.boxVisible || parsed.photoQuality === 'insuficiente') {
     for (const key of Object.keys(parsed.fields) as (keyof typeof parsed.fields)[]) parsed.fields[key] = null;
   }

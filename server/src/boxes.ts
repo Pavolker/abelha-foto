@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
 import type { PhotoStore } from './photos.js';
-import type { AnalysisResult, AnalysisStatus, AnalysisErrorCode } from './analysis.js';
+import { normalizeVisualFields, type AnalysisResult, type AnalysisStatus, type AnalysisErrorCode } from './analysis.js';
 
 export interface CloudBox {
   id: string; number: number; createdAt: string; width: number; height: number;
@@ -12,7 +12,7 @@ interface Row {
   bytes: number; version: string; synced_at: Date; object_key: string;
   analysis_status: AnalysisStatus; analysis_result: AnalysisResult | null; analysis_error: AnalysisErrorCode | null;
 }
-const serialize = (row: Row): CloudBox => ({ id: row.id, number: row.number, createdAt: row.captured_at.toISOString(), width: row.width, height: row.height, bytes: row.bytes, version: row.version, syncedAt: row.synced_at.toISOString(), analysisStatus: row.analysis_status, analysis: row.analysis_result, analysisError: row.analysis_error });
+const serialize = (row: Row): CloudBox => ({ id: row.id, number: row.number, createdAt: row.captured_at.toISOString(), width: row.width, height: row.height, bytes: row.bytes, version: row.version, syncedAt: row.synced_at.toISOString(), analysisStatus: row.analysis_status, analysis: row.analysis_result ? normalizeVisualFields(structuredClone(row.analysis_result)) : null, analysisError: row.analysis_error });
 
 export class BoxRepository {
   constructor(private readonly pool: Pool, private readonly photos: PhotoStore) {}

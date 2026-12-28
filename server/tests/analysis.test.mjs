@@ -29,6 +29,14 @@ test('Foto insuficiente nunca produz campos preenchidos; espécie é recusada pe
   assert.throws(() => parseVisualAnalysis({ ...visual(), species: 'inventada' }));
   assert.throws(() => parseVisualAnalysis({ ...visual(), fields: { ...visual().fields, shape: { value: 'Incerto', confidence: 'baixa', evidence: 'Não visível' } } }));
 });
+test('Revisão das fotos reais: inscrições ilegíveis e módulos confundidos com peças ficam desconhecidos',()=>{
+  const field=(value,confidence='alta')=>({value,confidence,evidence:'Evidência visual da foto.'});
+  const parsed=parseVisualAnalysis({...visual(),fields:{...visual().fields,
+    visibleMarkings:field('.'),visibleModules:field('corpo principal, tampa e entrada'),material:field('aparenta ser madeira','media')}});
+  assert.equal(parsed.fields.visibleMarkings,null);assert.equal(parsed.fields.visibleModules,null);assert.equal(parsed.fields.material,null);
+  assert.equal(parseVisualAnalysis({...visual(),fields:{...visual().fields,visibleMarkings:field('sem inscrições legíveis')}}).fields.visibleMarkings,null);
+  assert.equal(parseVisualAnalysis({...visual(),fields:{...visual().fields,visibleModules:field('2')}}).fields.visibleModules.value,'2');
+});
 test('Saldo insuficiente não dispara repetição automática; falha transitória pode repetir', async () => {
   for (const code of ['insufficient_quota','credit_balance_exhausted']) {
     const billing = new OpenAIPhotoAnalyzer('fixture-key', undefined, async () => Response.json({ error: { code } }, { status: 429 }));

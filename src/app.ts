@@ -1,6 +1,6 @@
 import { addRecords, listBoxes, claimGuestRecords, getOwner, type BoxRecord, type NewRecord } from './store.js';
 import { getSyncState, initSync, kickSync, onSyncChange, signInGoogle, signOut, retryPhotoAnalysis, type SyncState } from './sync.js';
-import { analysisLabels, isAnalysisResult } from './analysis.js';
+import { analysisLabels, isAnalysisResult, visibleObservation } from './analysis.js';
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -302,7 +302,7 @@ function renderAnalysis(record: BoxRecord) {
     const row = document.createElement('div');
     const label = document.createElement('dt'); label.textContent = analysisLabels[key];
     const value = document.createElement('dd');
-    const field = result?.fields[key];
+    const field = visibleObservation(key, result?.fields[key]);
     const text = document.createElement('span'); text.textContent = field?.value || 'Não identificado';
     value.append(text);
     if (field) {

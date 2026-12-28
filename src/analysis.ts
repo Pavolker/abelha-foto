@@ -10,6 +10,13 @@ export interface AnalysisResult {
   photoQuality: 'boa' | 'limitada' | 'insuficiente'; summary: string;
   fields: Record<keyof typeof analysisLabels, Observation | null>; notes: string[];
 }
+export function visibleObservation(key: keyof typeof analysisLabels, field: Observation | null | undefined): Observation | null {
+  if (!field || !/[\p{L}\p{N}]/u.test(field.value)
+    || /^(?:n[aã]o\b|sem\b|ileg[ií]vel\b|indeterminado\b|desconhecido\b|n\/a\b)/i.test(field.value.trim())
+    || (['material','visibleModules','visibleMarkings'].includes(key) && field.confidence !== 'alta')
+    || (key === 'visibleModules' && !/^[1-9]\d?$/.test(field.value.trim()))) return null;
+  return field;
+}
 export function isAnalysisResult(value: unknown): value is AnalysisResult {
   if (!value || typeof value !== 'object') return false;
   const data = value as Record<string, unknown>;

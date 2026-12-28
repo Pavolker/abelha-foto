@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { addRecords, getBox, getMeta, setMeta } from '../dist/store.js';
 import { synchronize, isCloudBox, prepareAnalysisSync } from '../dist/sync-core.js';
+import { visibleObservation } from '../dist/analysis.js';
 
 test('Dados analisados atualizam ficha existente sem baixar novamente nem alterar a foto', async () => {
   const id = crypto.randomUUID(), owner = 'analysis-owner';
@@ -26,4 +27,11 @@ test('Atualização de fichas antigas repuxa metadados uma única vez por conta'
   await setMeta('cursor:legacy-analysis','123');
   await prepareAnalysisSync('legacy-analysis');
   assert.equal(await getMeta('cursor:legacy-analysis'),'123');
+});
+test('Ficha não exibe leitura parcial como inscrição nem material incerto como identificação',()=>{
+  const field={value:'Woraba',confidence:'media',evidence:'Texto parcialmente legível.'};
+  assert.equal(visibleObservation('visibleMarkings',field),null);
+  assert.equal(visibleObservation('material',{...field,value:'aparenta ser madeira'}),null);
+  assert.equal(visibleObservation('visibleModules',{...field,confidence:'alta',value:'corpo e tampa'}),null);
+  assert.equal(visibleObservation('shape',{...field,value:'cilíndrica'}).value,'cilíndrica');
 });
