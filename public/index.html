@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#183d35"><meta name="description" content="Cadastre suas caixas de abelhas com uma foto, sem preencher formulários.">
+  <link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <title>Caixa — cadastro por foto</title><link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+  <symbol id="camera" viewBox="0 0 24 24"><path d="M8 5l1.5-2h5L16 5h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/><circle cx="12" cy="13" r="4"/></symbol>
+  <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+  <symbol id="box" viewBox="0 0 24 24"><path d="M4 8h16v13H4zM3 5h18M5 13h14M5 17h14M8 3l4-2 4 2"/><circle cx="12" cy="19" r="1"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6l6 6-6 6"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5l5 5 5-5M4 16v5h16v-5"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="M5 12l4 4L19 6"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18L18 6"/></symbol>
+  <symbol id="image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="M3 17l5-5 4 4 4-6 5 7"/></symbol>
+</defs></svg>
+<header class="site-header">
+  <a href="./" class="brand" aria-label="Caixa, início"><span class="brand-mark"><svg><use href="#box"/></svg></span><span>caixa<span class="brand-dot">.</span><small>ABELHAS · CADASTRO POR FOTO</small></span></a>
+  <button id="backup-open" class="button quiet"><svg><use href="#download"/></svg><span>Backup</span></button>
+</header>
+<main>
+  <div class="topline"><span class="eyebrow">MENOS CADASTRO. MAIS CAMPO.</span><span class="prototype">PROTÓTIPO 01</span></div>
+  <div class="page-heading"><div><h1>Uma foto. Uma ficha.</h1><p>Fotografe a caixa e siga para a próxima.</p></div><nav aria-label="Área do aplicativo"><button id="tab-camera" class="tab active" aria-pressed="true"><svg><use href="#camera"/></svg>Fotografar</button><button id="tab-gallery" class="tab" aria-pressed="false"><svg><use href="#grid"/></svg>Minhas caixas <span id="total">0</span></button></nav></div>
+  <div id="fatal" class="notice error" role="alert" hidden></div>
+  <section id="capture-view" aria-label="Cadastro por foto">
+    <div class="capture-layout">
+      <div class="camera-card">
+        <div class="camera-frame" id="camera-frame">
+          <video id="video" autoplay muted playsinline aria-label="Imagem ao vivo da câmera" hidden></video>
+          <div class="frame-top"><span id="camera-status"><i></i>Câmera desligada</span><button id="camera-stop" class="camera-stop" hidden>Desligar</button></div>
+          <div class="frame-corner tl"></div><div class="frame-corner tr"></div><div class="frame-corner bl"></div><div class="frame-corner br"></div>
+          <div class="camera-welcome" id="camera-welcome"><span class="large-camera"><svg><use href="#camera"/></svg></span><h2>Sua próxima caixa<br>começa aqui.</h2><p>Enquadre a caixa inteira.<br>A ficha é criada ao fotografar.</p><button id="camera-open" class="button honey"><svg><use href="#camera"/></svg>Abrir câmera</button></div>
+          <div id="live-hint" class="live-hint" hidden>Enquadre a caixa e toque para fotografar</div>
+          <div class="flash" id="flash"></div>
+        </div>
+        <div class="capture-controls"><div class="next-box"><span>PRÓXIMA FICHA</span><strong id="next-name">Caixa 001</strong></div><button id="shutter" class="shutter" disabled aria-label="Fotografar caixa"><span></span></button><button id="file-open" class="file-button"><svg><use href="#image"/></svg><span>Usar foto</span></button></div>
+        <p id="capture-message" class="capture-message" role="status" aria-live="polite">Abra a câmera ou use uma foto do dispositivo.</p><div id="save-recovery" class="save-recovery" hidden><button id="retry-save" class="button green">Tentar salvar novamente</button><button id="discard-photo" class="button quiet">Descartar esta foto</button></div>
+      </div>
+      <aside class="capture-aside">
+        <div class="aside-heading"><h2>Última ficha</h2><span class="tag">AUTOMÁTICA</span></div>
+        <div id="last-card" class="last-card empty"><div class="empty-outline"><svg><use href="#box"/></svg></div><h3>O primeiro registro<br>é só uma foto.</h3><p>A foto e o número da caixa<br>vão aparecer aqui.</p></div>
+        <div class="field-note"><span class="note-line"></span><h3>O cadastro termina no clique.</h3><p>Sem nome, espécie ou localização obrigatórios. Só a foto, um número e a data do registro.</p></div>
+        <div class="local-note"><span class="local-dot"></span><p>Suas fotos ficam neste dispositivo.<br><button class="text-button" id="backup-inline">Guarde uma cópia no backup.</button></p></div>
+      </aside>
+    </div>
+  </section>
+  <section id="gallery-view" aria-label="Minhas caixas" hidden>
+    <div class="gallery-heading"><div><h2>Seu meliponário, em fotos.</h2><p id="gallery-summary">Nenhuma caixa cadastrada ainda.</p></div><button id="add-more" class="button green"><svg><use href="#camera"/></svg>Fotografar caixas</button></div>
+    <div id="gallery" class="gallery"></div>
+    <div id="gallery-empty" class="gallery-empty"><svg><use href="#box"/></svg><h3>A primeira caixa começa com uma foto.</h3><p>Fotografe suas caixas para encontrá-las aqui.</p><button id="first-photo" class="button green">Cadastrar a primeira caixa<svg><use href="#arrow"/></svg></button></div>
+  </section>
+  <footer><span>FEITO PARA COMEÇAR NO CAMPO.</span><span id="offline-status">Preparando uso offline…</span></footer>
+</main>
+<input id="photo-input" type="file" accept="image/*" hidden><input id="backup-input" type="file" accept="application/json,.json" hidden>
+<dialog id="detail-dialog" aria-labelledby="detail-title"><div class="dialog-top"><span class="eyebrow">FICHA DA CAIXA</span><button class="icon-button" data-close aria-label="Fechar ficha"><svg><use href="#close"/></svg></button></div><img id="detail-photo" alt=""><div class="detail-body"><h2 id="detail-title"></h2><p id="detail-date"></p><dl><div><dt>Identificação</dt><dd>Gerada automaticamente</dd></div><div><dt>Armazenamento</dt><dd>Neste dispositivo</dd></div></dl><a id="photo-download" class="button green" download><svg><use href="#download"/></svg>Salvar foto</a></div></dialog>
+<dialog id="backup-dialog" aria-labelledby="backup-title"><div class="dialog-top"><span class="eyebrow">SUAS FICHAS</span><button class="icon-button" data-close aria-label="Fechar backup"><svg><use href="#close"/></svg></button></div><div class="backup-body"><span class="backup-icon"><svg><use href="#download"/></svg></span><h2 id="backup-title">Uma cópia para guardar.</h2><p>O backup reúne as fichas e as fotos em um arquivo. Salve uma cópia fora do aplicativo.</p><div id="backup-count" class="backup-count">0 caixas neste dispositivo</div><button id="export" class="button green full"><svg><use href="#download"/></svg>Baixar backup</button><button id="import" class="button outlined full">Restaurar um backup</button><p class="small">A restauração acrescenta fichas sem apagar as atuais. Fichas já existentes não são duplicadas.</p><p class="small">Se os dados do navegador forem apagados ou você trocar de aparelho, precisará desse arquivo para recuperar suas fichas.</p><p id="backup-message" role="status" aria-live="polite"></p><div id="install-section"><hr><h3>Leve para a tela inicial</h3><p class="small" id="install-help">No menu do navegador, procure “Instalar aplicativo” ou “Adicionar à tela de início”. No iPhone, use o menu Compartilhar do Safari.</p><button id="install" class="button outlined full" hidden>Instalar aplicativo</button></div></div></dialog>
+<noscript><p class="notice error">Ative o JavaScript no navegador para fotografar e salvar suas fichas.</p></noscript>
+<script type="module" src="./app.js"></script>
+</body></html>
