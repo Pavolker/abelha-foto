@@ -4,9 +4,13 @@ Uma foto cria a ficha, com número e data automáticos. A câmera continua abert
 
 Repositório: https://github.com/Pavolker/abelha-foto
 
+Versão para testes no celular: https://abelha-foto.netlify.app/
+
 ## Publicação
 
 O projeto está preparado para o Netlify: Node.js 22, comando `npm run build` e pasta de publicação `dist/`. A pasta `.netlify/` contém apenas vínculos locais e não faz parte do repositório. A instalação do TypeScript é necessária no ambiente de build, incluindo as dependências de desenvolvimento.
+
+A primeira publicação foi realizada por upload com build no Netlify. Publicação automática por push no GitHub ainda não está vinculada; um push isolado não atualiza o site até essa integração ser configurada.
 
 As fotos e fichas dos usuários permanecem no dispositivo. Publicar uma nova versão não envia esses dados ao GitHub ou ao Netlify.
 
