@@ -1,7 +1,7 @@
 import { addRecords, listBoxes, claimGuestRecords, getOwner, type BoxRecord, type NewRecord } from './store.js';
 import { getSyncState, initSync, kickSync, onSyncChange, signInGoogle, signOut, retryPhotoAnalysis, recoverPhoto, type SyncState } from './sync.js';
 import { analysisLabels, isAnalysisResult, visibleObservation } from './analysis.js';
-import { indicatorLabels, indicatorCaption } from './indicators.js';
+import { indicatorLabels, indicatorCaption, visibleIndicator } from './indicators.js';
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -314,8 +314,9 @@ function renderAnalysis(record: BoxRecord) {
   const ratings = element('indicator-grid'); ratings.replaceChildren();
   element('indicator-pending').hidden = Boolean(result?.indicators);
   for (const key of Object.keys(indicatorLabels) as (keyof typeof indicatorLabels)[]) {
-    const rating = result?.indicators?.[key];
-    if (!rating) continue;
+    const source = result?.indicators?.[key];
+    if (!source || !result) continue;
+    const rating = visibleIndicator(key, source, result.fields);
     const card = document.createElement('article'); card.className = 'indicator-card';
     const title = document.createElement('h4'); title.textContent = indicatorLabels[key];
     const badge = document.createElement('span'); badge.className = `indicator-score ${rating.status === 'assessed' ? `score-${rating.score}` : 'score-unknown'}`;

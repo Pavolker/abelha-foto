@@ -55,7 +55,14 @@ export function parseVisualAnalysis(value: unknown): VisualAnalysis {
 export function parseScoredAnalysis(value: unknown) {
   const parsed = scoredVisualSchema.parse(value);
   const normalized = normalizeVisualFields(parsed);
-  return { ...normalized, indicators: normalizeIndicators(parsed.indicators, parsed.boxVisible, parsed.photoQuality) };
+  return { ...normalized, indicators: normalizeIndicators(parsed.indicators, parsed.boxVisible, parsed.photoQuality, normalized.fields) };
+}
+export function normalizeAnalysisResult(result: AnalysisResult): AnalysisResult {
+  normalizeVisualFields(result);
+  if (result.rubricVersion === 1 && result.indicators) {
+    result.indicators = normalizeIndicators(result.indicators, result.boxVisible, result.photoQuality, result.fields);
+  }
+  return result;
 }
 export function normalizeVisualFields<T extends VisualAnalysis>(parsed: T): T {
   for (const key of Object.keys(parsed.fields) as (keyof typeof parsed.fields)[]) {

@@ -140,3 +140,21 @@ test('Fila PostgreSQL: repetição, cursores, limites e isolamento', { skip: !da
     });
   } finally { await pool.end(); await admin.query(`DROP SCHEMA ${schema} CASCADE`); await admin.end(); }
 });
+
+test('Rubrica corrige contradições observadas nas quatro caixas sem atribuir defeito a peças naturais',()=>{
+  const data=scored();
+  data.fields.visibleModules={value:'1',confidence:'alta',evidence:'Um único corpo externo.'};
+  data.fields.cover={value:'Tampa superior escura',confidence:'alta',evidence:'Tampa visível.'};
+  data.indicators.entranceObstruction={status:'assessed',score:2,evidence:'Há material junto à abertura.',limitation:'Não é possível distinguir se é obstrução ou material natural.'};
+  data.indicators.entranceAccess={status:'assessed',score:2,evidence:'Peça acoplada próxima à entrada.',limitation:null};
+  const result=parseScoredAnalysis(data);
+  assert.equal(result.indicators.moduleFit.status,'not_applicable');
+  assert.equal(result.indicators.coverCondition.status,'not_evaluable');
+  assert.equal(result.indicators.entranceObstruction.score,null);
+  assert.equal(result.indicators.entranceAccess.score,null);
+  const known=scored();
+  known.indicators.entranceObstruction={status:'assessed',score:2,evidence:'Folha bloqueando parcialmente a abertura.',limitation:null};
+  known.indicators.coverCondition.evidence='Cobertura maior acima da caixa íntegra.';
+  assert.equal(parseScoredAnalysis(known).indicators.entranceObstruction.score,2);
+  assert.equal(parseScoredAnalysis(known).indicators.coverCondition.score,3);
+});

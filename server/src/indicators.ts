@@ -29,6 +29,7 @@ entranceObstruction: passagem visível sem objeto estranho / objeto estranho res
 Resina, cera, barro, cerume, geoprópolis e tubos naturais não são obstrução artificial presumida. Material ambíguo é not_evaluable.
 entranceAccess: região imediatamente à frente livre de barreiras / interferência parcial por folha ou objeto / barreira diretamente sobre o acesso.
 Não classifique vegetação ao fundo como obstáculo. Se não puder distinguir os planos, use not_evaluable.
+Peça de entrada, redutor e construção natural não recebem nota 1/2 só por estarem próximos da abertura: identifique um objeto estranho e o efeito visível de bloqueio, ou use not_evaluable.
 coverCondition: cobertura protetora individual OU abrigo coletivo visível íntegro sobre a caixa / dano ou deslocamento localizado / ruptura ou deslocamento da proteção existente expondo a região.
 Não confunda cobertura de proteção com tampa; não penalize falta de telha individual quando existir abrigo coletivo.
 Não ver o telhado não significa ausência de proteção: not_evaluable. Não infira impermeabilidade, temperatura ou proteção diária.
@@ -38,9 +39,28 @@ Somente código/placa de identificação da caixa conta para labelLegibility; ma
 Caixa escura, antiga, rústica, sem pintura ou com manchas não recebe nota ruim por esses motivos. Manchas não comprovam fungo, umidade ou apodrecimento.
 Forma, material e cores não recebem notas. Não pontue força, saúde, rainha, cria, reservas, população, produtividade ou infestação.`;
 
-export function normalizeIndicators(value: z.infer<typeof indicatorsSchema>, boxVisible: boolean, quality: 'boa' | 'limitada' | 'insuficiente'): Indicators {
+export function normalizeIndicators(value: z.infer<typeof indicatorsSchema>, boxVisible: boolean, quality: 'boa' | 'limitada' | 'insuficiente', fields?: { visibleModules?: { value: string } | null; cover?: { value: string } | null }): Indicators {
   for (const key of Object.keys(value) as (keyof typeof value)[]) {
     const entry = value[key];
+    const unknown = (reason: string) => { entry.status = 'not_evaluable'; entry.score = null; entry.limitation = reason; };
+    if (key === 'moduleFit' && fields?.visibleModules?.value.trim() === '1') {
+      entry.status = 'not_applicable'; entry.score = null;
+      entry.limitation = 'A foto identifica um único corpo externo; não há encaixe entre módulos para pontuar.';
+    }
+    if (key === 'coverCondition') {
+      const protection = `${entry.evidence} ${fields?.cover?.value || ''}`;
+      if (entry.status === 'not_applicable' || (entry.status === 'assessed' && !/(telha|telhado|abrigo|protetor|cobertura\s+(maior|coletiva|individual|externa|adicional))/i.test(protection))) {
+        unknown('A foto não permite avaliar uma proteção externa distinta da tampa da caixa.');
+      }
+    }
+    if ((key === 'entranceObstruction' || key === 'entranceAccess') && entry.status === 'assessed' && entry.score !== null && entry.score < 3) {
+      const evidence = entry.evidence;
+      const context = `${evidence} ${entry.limitation || ''}`;
+      const identifiedObject = /(objeto estranho|fita|plástico|plastico|folha|galho|pedra|papel|lixo|vegetação|vegetacao|detrito|resíduo|residuo|saco|barreira)/i.test(evidence);
+      const visibleEffect = /(obstru|bloque|restring|imped|barreira|cobrindo|atravess|interfer)/i.test(evidence);
+      const ambiguity = /(não.{0,50}(distinguir|separar|inferir|clareza)|perspectiva|desfoque|material natural|parece)/i.test(context);
+      if (!identifiedObject || !visibleEffect || ambiguity) unknown('Não há evidência suficiente de um objeto estranho causando obstrução; peça da entrada ou material natural não é defeito presumido.');
+    }
     if (!boxVisible || quality === 'insuficiente') {
       entry.status = 'not_evaluable'; entry.score = null;
       entry.limitation = !boxVisible ? 'A caixa principal não pôde ser identificada.' : 'A imagem não permite avaliar este componente.';

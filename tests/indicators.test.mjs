@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { indicatorLabels,isIndicators,indicatorCaption } from '../dist/indicators.js';
+import { indicatorLabels,isIndicators,indicatorCaption,visibleIndicator } from '../dist/indicators.js';
 import { isAnalysisResult } from '../dist/analysis.js';
 import { addRecords,getBox } from '../dist/store.js';
 import { synchronize } from '../dist/sync-core.js';
@@ -27,4 +27,16 @@ test('Notas chegam a uma ficha existente sem alterar número, foto ou propriedad
   assert.equal(saved.number,4);assert.equal(saved.analysis.indicators.bodyIntegrity.score,3);
   assert.equal(await saved.photo.text(),'keep-photo');assert.equal(downloads,0);assert.equal(upgrades,1);
   assert.equal(await getBox(id,'other'),undefined);
+});
+
+test('Fichas já armazenadas recebem correções conservadoras sem alterar a resposta original',()=>{
+  const good={status:'assessed',score:3,evidence:'Um corpo único visível.',limitation:null};
+  assert.equal(visibleIndicator('moduleFit',good,{visibleModules:{value:'1'}}).status,'not_applicable');
+  assert.equal(good.score,3);
+  const ambiguous={status:'assessed',score:2,evidence:'Material próximo à abertura.',limitation:'Não é possível distinguir se é material natural.'};
+  assert.equal(visibleIndicator('entranceObstruction',ambiguous,{}).score,null);
+  const blocked={...ambiguous,evidence:'Folha bloqueando parcialmente a abertura.',limitation:null};
+  assert.equal(visibleIndicator('entranceObstruction',blocked,{}).score,2);
+  assert.equal(visibleIndicator('coverCondition',good,{cover:{value:'Tampa superior'}}).score,null);
+  assert.equal(visibleIndicator('coverCondition',{...good,evidence:'Cobertura maior acima da caixa íntegra.'},{}).score,3);
 });

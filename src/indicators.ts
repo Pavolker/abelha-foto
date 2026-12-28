@@ -8,6 +8,24 @@ export interface Indicator {
   score: 1 | 2 | 3 | null; evidence: string; limitation: string | null;
 }
 export type Indicators = Record<keyof typeof indicatorLabels, Indicator>;
+export function visibleIndicator(key: keyof typeof indicatorLabels, source: Indicator, fields: { visibleModules?: { value: string } | null; cover?: { value: string } | null }): Indicator {
+  const rating = { ...source };
+  const unknown = (reason: string) => { rating.status = 'not_evaluable'; rating.score = null; rating.limitation = reason; };
+  if (key === 'moduleFit' && fields.visibleModules?.value.trim() === '1') {
+    rating.status = 'not_applicable'; rating.score = null;
+    rating.limitation = 'A foto identifica um único corpo externo; não há encaixe entre módulos para pontuar.';
+  }
+  if (key === 'coverCondition') {
+    if (rating.status === 'not_applicable' || (rating.status === 'assessed' && !/(telha|telhado|abrigo|protetor|cobertura\s+(maior|coletiva|individual|externa|adicional))/i.test(`${rating.evidence} ${fields.cover?.value || ''}`))) unknown('A foto não permite avaliar uma proteção externa distinta da tampa da caixa.');
+  }
+  if ((key === 'entranceObstruction' || key === 'entranceAccess') && rating.status === 'assessed' && rating.score !== null && rating.score < 3) {
+    const object = /(objeto estranho|fita|plástico|plastico|folha|galho|pedra|papel|lixo|vegetação|vegetacao|detrito|resíduo|residuo|saco|barreira)/i.test(rating.evidence);
+    const effect = /(obstru|bloque|restring|imped|barreira|cobrindo|atravess|interfer)/i.test(rating.evidence);
+    const ambiguous = /(não.{0,50}(distinguir|separar|inferir|clareza)|perspectiva|desfoque|material natural|parece)/i.test(`${rating.evidence} ${rating.limitation || ''}`);
+    if (!object || !effect || ambiguous) unknown('Não há evidência suficiente de um objeto estranho causando obstrução; peça da entrada ou material natural não é defeito presumido.');
+  }
+  return rating;
+}
 export function isIndicators(value: unknown): value is Indicators {
   if (!value || typeof value !== 'object') return false;
   const data = value as Record<string, unknown>;
