@@ -1,7 +1,7 @@
 const CACHE = 'caixa-__VERSION__';
 const ASSETS = __PRECACHE__;
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS.map(path => new Request(path, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('caixa-') && key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim()));

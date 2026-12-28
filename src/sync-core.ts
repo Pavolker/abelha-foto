@@ -8,6 +8,13 @@ export interface SyncTransport {
   list(cursor: string): Promise<CloudPage>;
   photo(id: string): Promise<Blob>;
 }
+export async function prepareAnalysisSync(ownerId: string) {
+  if (!ownerId || await getMeta<number>(`analysisSchema:${ownerId}`) === 1) return;
+  // Existing local records predate the visual fields. Pull their metadata
+  // once even when their photo receipts already advanced the old cursor.
+  await setMeta(`cursor:${ownerId}`, '0');
+  await setMeta(`analysisSchema:${ownerId}`, 1);
+}
 export function isCloudBox(value: unknown): value is CloudBox {
   if (!value || typeof value !== 'object') return false;
   const record = value as Record<string, unknown>;

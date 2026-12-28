@@ -33,12 +33,12 @@ ANALYSIS_ENABLED=true
 ANALYSIS_DAILY_LIMIT=50
 ```
 
-As migrações são aditivas e não removem fichas nem fotos. O frontend inclui `analysis.js` no cache offline; o banco IndexedDB mantém sua versão e preserva as quatro fichas anteriores.
+As migrações são aditivas e não removem fichas nem fotos. Na primeira abertura do estágio 2 por conta, o cursor é reiniciado para repuxar os novos metadados das fichas antigas uma única vez, sem baixar fotos já locais. O frontend inclui `analysis.js` no cache offline; o banco IndexedDB mantém sua versão e preserva as quatro fichas anteriores.
 
 ## Verificação e limite atual
 
-Passaram 10 testes do frontend e 18 do backend, incluindo PostgreSQL real descartável. Cobrem preservação de fotos, sincronização de metadados incrementais, concorrência entre workers, resposta atrasada, isolamento entre clientes, limite diário, migração repetida, acesso à nova tentativa e respostas incompletas/inválidas. A ficha foi conferida no navegador com resultados fictícios apenas em um servidor local de testes, fora do repositório de produção.
+Passaram 11 testes do frontend e 18 do backend, incluindo PostgreSQL real descartável. Cobrem preservação de fotos, sincronização de metadados incrementais, concorrência entre workers, resposta atrasada, isolamento entre clientes, limite diário, migração repetida, acesso à nova tentativa e respostas incompletas/inválidas. A ficha foi conferida no navegador com resultados fictícios apenas em um servidor local de testes, fora do repositório de produção.
 
-Na validação real de 28/12/2026, a API do projeto ABELHA respondeu HTTP 429 com `credit_balance_exhausted`. Portanto ainda não houve resultado visual real validado para as quatro fotos do usuário. É necessário liberar saldo na OpenAI Platform e repetir a análise; não foi efetuada compra, recarga ou alteração financeira. O modelo inicialmente consultado não estava disponível para a conta; a configuração final foi ajustada ao modelo com visão disponível listado pela própria API.
+Na validação real de 28/12/2026, a API do projeto ABELHA respondeu HTTP 429 com `credit_balance_exhausted`. O banco de produção confirmou as quatro fichas com estado de falha de cobrança, cada uma com uma única tentativa. Portanto ainda não houve resultado visual real validado para as quatro fotos do usuário. É necessário liberar saldo na OpenAI Platform e repetir a análise; não foi efetuada compra, recarga ou alteração financeira. O modelo inicialmente consultado não estava disponível para a conta; a configuração final foi ajustada ao modelo com visão disponível listado pela própria API.
 
 Referências: [visão](https://developers.openai.com/api/docs/guides/images-vision), [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs), [GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini).

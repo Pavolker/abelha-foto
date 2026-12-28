@@ -1,5 +1,5 @@
 import { getMeta, getOwner, listBoxes, setMeta, setOwner, type BoxRecord } from './store.js';
-import { synchronize, type CloudBox, type CloudPage, type SyncTransport } from './sync-core.js';
+import { synchronize, prepareAnalysisSync, type CloudBox, type CloudPage, type SyncTransport } from './sync-core.js';
 
 export interface Account { id: string; email: string; name: string }
 export interface SyncState {
@@ -52,6 +52,7 @@ export async function initSync() {
     const config = await (await api('config', {}, undefined, 2000)).json() as { syncAvailable?: boolean; analysisAvailable?: boolean };
     if (!config.syncAvailable) throw new Error('Sincronização em preparação.');
     const account = await readSession();
+    if (account) await prepareAnalysisSync(account.id);
     state = { ...state, analysisAvailable: Boolean(config.analysisAvailable), account, available: true, status: account ? 'syncing' : 'local', message: account ? 'Conectando suas fichas…' : 'Entre para ver suas fichas em outros aparelhos.' };
     await setMeta('lastAccount', account);
     setOwner(account?.id || '');

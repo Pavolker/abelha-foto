@@ -1,8 +1,8 @@
 import 'fake-indexeddb/auto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addRecords, getBox } from '../dist/store.js';
-import { synchronize, isCloudBox } from '../dist/sync-core.js';
+import { addRecords, getBox, getMeta, setMeta } from '../dist/store.js';
+import { synchronize, isCloudBox, prepareAnalysisSync } from '../dist/sync-core.js';
 
 test('Dados analisados atualizam ficha existente sem baixar novamente nem alterar a foto', async () => {
   const id = crypto.randomUUID(), owner = 'analysis-owner';
@@ -17,4 +17,13 @@ test('Dados analisados atualizam ficha existente sem baixar novamente nem altera
   assert.equal(await local.photo.text(),'original-photo'); assert.equal(downloads,0);
   assert.equal(await getBox(id,'other-owner'),undefined);
   assert.equal(isCloudBox({...cloud(),analysis:{species:'inventada'}}),false);
+});
+test('Atualização de fichas antigas repuxa metadados uma única vez por conta',async()=>{
+  await setMeta('cursor:legacy-analysis','999'); await setMeta('cursor:other-analysis','77');
+  await prepareAnalysisSync('legacy-analysis');
+  assert.equal(await getMeta('cursor:legacy-analysis'),'0');
+  assert.equal(await getMeta('cursor:other-analysis'),'77');
+  await setMeta('cursor:legacy-analysis','123');
+  await prepareAnalysisSync('legacy-analysis');
+  assert.equal(await getMeta('cursor:legacy-analysis'),'123');
 });
