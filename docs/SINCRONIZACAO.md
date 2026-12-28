@@ -24,18 +24,22 @@ Os números exibidos antes da sincronização são provisórios: duas pessoas ou
 
 ## Estado desta implementação
 
-Código e testes estão na branch `feat/sincronizacao-google`. O site de produção ainda usa a versão anterior. Não há backend ou banco criados na conta Railway nesta etapa: o CLI informou sessão expirada e a conexão do Railway ainda precisa ser concluída. O cliente OAuth Google também precisa ser criado.
+Código e testes estão na branch `feat/sincronizacao-google`. O site de produção ainda usa a versão anterior. O backend, o PostgreSQL e o bucket privado já foram provisionados no [projeto Railway abelha-foto](https://railway.com/project/841d30ea-6253-4806-b161-39f1b7740287). A API está online em https://abelha-foto-api-production.up.railway.app, ligada à branch da sincronização no GitHub. O cliente OAuth Google ainda precisa ser criado antes de ativar o acesso à conta e publicar a nova interface.
+
+Verificação da infraestrutura em 28/12/2026: `/api/health` retornou 200 com `ok: true`, confirmando acesso ao PostgreSQL. `/api/boxes` sem sessão retornou 401. O bucket passou em gravação e leitura reais com uma imagem sintética de 1 pixel, removida depois do teste. As credenciais do banco e do bucket chegam à API por referências Railway; o segredo de sessão foi gerado diretamente no serviço. `/api/config` informa `syncAvailable: false` enquanto faltarem as credenciais Google.
+
+O PostgreSQL usa volume persistente de 5 GB. O workspace atual é Hobby; a tentativa de habilitar backup diário foi recusada pelo Railway, que exige Pro para backups e agendamentos nativos. O backup automático do banco permanece pendente; não foi feita alteração de plano. O bucket também precisa de uma política de cópia independente antes do uso definitivo.
 
 Validados localmente: compilação de frontend/backend, migração das quatro fichas v1, envio idempotente após resposta perdida, repetição de página após falha de download, colisão de números, isolamento entre clientes e falha do bucket. O backend foi testado contra um PostgreSQL 15 local descartável. No navegador, uma imagem enviada por um ambiente apareceu em outro com armazenamento local separado; sair da conta ocultou as fichas. Esse teste usou uma identidade fictícia injetada apenas no servidor de testes, fora do repositório. O código de produção usa Better Auth e exige uma sessão real.
 
-O início do fluxo Google foi testado com credenciais fictícias: retorno correto, cookie HttpOnly e apenas `openid`, `email`, `profile`. O retorno real do Google e o armazenamento S3 real permanecem pendentes de teste após configurar os serviços.
+O início do fluxo Google foi testado com credenciais fictícias: retorno correto, cookie HttpOnly e apenas `openid`, `email`, `profile`. O armazenamento S3 real já foi verificado no bucket provisionado. O retorno real do Google permanece pendente de teste após criar o cliente OAuth.
 
 ## Criar os serviços no Railway
 
 1. Conectar a integração Railway ou renovar a sessão do CLI.
 2. Criar um projeto `abelha-foto` e adicionar PostgreSQL pelo template oficial do Railway.
 3. Criar um bucket privado no mesmo projeto.
-4. Criar o serviço da API a partir de `Pavolker/abelha-foto`, inicialmente na branch de sincronização. Manter a raiz do repositório como contexto de build. `railway.json` aponta para `server/Dockerfile`.
+4. Criar o serviço da API a partir de `Pavolker/abelha-foto`, inicialmente na branch de sincronização. Manter a raiz do repositório como contexto de build. `.railway/railway.ts` configura `server/Dockerfile` e o healthcheck; aplicar com `railway config plan` e `railway config apply`. O formato legado `railway.json` foi substituído pelo IaC atual do Railway.
 5. No serviço da API, referenciar `DATABASE_URL` do PostgreSQL, mantendo o banco privado. Adicionar as variáveis de `server/.env.example`, usando referências às credenciais do bucket. Não colocar segredos no GitHub ou no frontend.
 6. Definir `APP_ORIGIN=https://abelha-foto.netlify.app`, gerar `BETTER_AUTH_SECRET` com pelo menos 32 caracteres aleatórios e configurar as credenciais Google abaixo.
 7. Publicar a API e gerar um domínio HTTPS. O healthcheck `/api/health` verifica a conexão com o banco. As migrações são aplicadas no início com trava de PostgreSQL para serializar inicializações.
@@ -60,7 +64,7 @@ Referências: [Google — OpenID Connect](https://developers.google.com/identity
 
 ## Ligar o frontend à API
 
-No Netlify, definir `API_ORIGIN` com o domínio HTTPS da API Railway, somente a origem, sem caminho. Executar novo build. `scripts/build.mjs` gera em `dist/_redirects`:
+O `netlify.toml` já encaminha `/api/*` para o domínio HTTPS da API Railway provisionada. A rota passa a valer quando a branch da sincronização for publicada no Netlify. Para usar outro backend em um ambiente separado, definir `API_ORIGIN` no build, somente a origem, sem caminho. `scripts/build.mjs` então gera em `dist/_redirects`:
 
 ```text
 /api/* https://DOMINIO-DA-API.up.railway.app/api/:splat 200!
