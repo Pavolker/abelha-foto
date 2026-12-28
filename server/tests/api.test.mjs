@@ -7,6 +7,7 @@ import { createAuth } from '../dist/auth.js';
 import { migrate } from '../dist/migrate.js';
 import { BoxRepository } from '../dist/boxes.js';
 import { createApp } from '../dist/app.js';
+import { AnalysisQueue } from '../dist/analysis-worker.js';
 
 const database = process.env.TEST_DATABASE_URL;
 test('API real PostgreSQL: isolamento, repetição de envio, concorrência e falha de armazenamento', { skip: !database }, async t => {
@@ -26,7 +27,8 @@ test('API real PostgreSQL: isolamento, repetição de envio, concorrência e fal
       async put(key, value) { if (failNext) { failNext = false; throw new Error('Storage indisponível'); } writes++; files.set(key, value); },
       async get(key) { return files.get(key); },
     };
-    const app = createApp({ origin: 'http://localhost', googleConfigured: false, boxes: new BoxRepository(pool, photos), authHandler: toNodeHandler(auth), userId: async request => request.headers.cookie === 'test=a' ? a : request.headers.cookie === 'test=b' ? b : null, healthy: async () => { await pool.query('SELECT 1'); } });
+    const queue = new AnalysisQueue(pool);
+    const app = createApp({ origin: 'http://localhost', googleConfigured: false, boxes: new BoxRepository(pool, photos), analysisAvailable: true, retryAnalysis: (owner,id) => queue.retry(owner,id), authHandler: toNodeHandler(auth), userId: async request => request.headers.cookie === 'test=a' ? a : request.headers.cookie === 'test=b' ? b : null, healthy: async () => { await pool.query('SELECT 1'); } });
     server = await new Promise(resolve => { const handle = app.listen(0, '127.0.0.1', () => resolve(handle)); });
     const base = `http://127.0.0.1:${server.address().port}/api`;
     const jpeg = await sharp({ create: { width: 40, height: 30, channels: 3, background: '#84a18a' } }).jpeg().toBuffer();
@@ -85,6 +87,15 @@ test('API real PostgreSQL: isolamento, repetição de envio, concorrência e fal
       const invalid = await fetch(`${base}/boxes/${crypto.randomUUID()}`, { method: 'PUT', headers: { ...headers(a), 'Content-Type': 'image/jpeg', 'X-Box-Created-At': new Date().toISOString() }, body: Buffer.from('not a photo') });
       assert.equal(invalid.status, 400);
       assert.equal((await fetch(`${base}/boxes?after=not-a-cursor`, { headers: headers(a) })).status, 400);
+    });
+    await t.test('Nova tentativa de análise exige sessão, origem e proprietário; nunca repete resultado pronto', async () => {
+      await pool.query(`UPDATE boxes SET analysis_status='failed',analysis_error='billing' WHERE client_id=$1 AND id=$2`,[a,id]);
+      const endpoint = `${base}/boxes/${id}/analysis/retry`;
+      assert.equal((await fetch(endpoint,{method:'POST'})).status,401);
+      assert.equal((await fetch(endpoint,{method:'POST',headers:headers(b)})).status,409);
+      assert.equal((await fetch(endpoint,{method:'POST',headers:{...headers(a),Origin:'https://other.example'}})).status,403);
+      assert.equal((await fetch(endpoint,{method:'POST',headers:headers(a)})).status,202);
+      assert.equal((await fetch(endpoint,{method:'POST',headers:headers(a)})).status,409);
     });
   } finally {
     if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }

@@ -1,9 +1,11 @@
+import type { AnalysisResult, AnalysisStatus } from './analysis.js';
 export interface BoxRecord {
   id: string; number: number; createdAt: string; photo: Blob; width: number; height: number;
   ownerId: string; syncedAt?: string;
+  analysisStatus?: AnalysisStatus; analysis?: AnalysisResult | null; analysisError?: string | null;
 }
 export type NewRecord = Omit<BoxRecord, 'number' | 'ownerId' | 'syncedAt'> & { preferredNumber?: number };
-export type SyncedRecord = Pick<BoxRecord, 'id' | 'number' | 'createdAt' | 'width' | 'height'> & { syncedAt: string };
+export type SyncedRecord = Pick<BoxRecord, 'id' | 'number' | 'createdAt' | 'width' | 'height' | 'analysisStatus' | 'analysis' | 'analysisError'> & { syncedAt: string };
 const DATABASE = 'caixa-photo-v1';
 let connection: Promise<IDBDatabase> | undefined;
 let activeOwner = '';
@@ -101,7 +103,7 @@ export async function addRecords(records: NewRecord[], ownerId = activeOwner): P
         exists.onsuccess = () => {
           if (exists.result !== undefined) { advance(); return; }
           const save = (number: number) => {
-            const entry: BoxRecord = { id: record.id, number, ownerId, photo: record.photo, width: record.width, height: record.height, createdAt: record.createdAt };
+            const entry: BoxRecord = { id: record.id, number, ownerId, photo: record.photo, width: record.width, height: record.height, createdAt: record.createdAt, analysis: record.analysis };
             next = Math.max(next, number + 1);
             boxes.add(entry); saved.push(entry); advance();
           };
@@ -139,7 +141,7 @@ export async function mergeSynced(record: SyncedRecord, photo: Blob | undefined,
             // Pending offline numbers are provisional. Preserve both photos.
             boxes.put({ ...other, number: next++ });
           }
-          boxes.put({ id: record.id, ownerId, number: record.number, createdAt: record.createdAt, width: record.width, height: record.height, syncedAt: record.syncedAt, photo: photo || local!.photo });
+          boxes.put({ id: record.id, ownerId, number: record.number, createdAt: record.createdAt, width: record.width, height: record.height, syncedAt: record.syncedAt, photo: photo || local!.photo, analysisStatus: record.analysisStatus, analysis: record.analysis === undefined ? local?.analysis : record.analysis, analysisError: record.analysisError });
           meta.put(next, `next:${ownerId}`);
         };
       };

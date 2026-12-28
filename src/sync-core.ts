@@ -1,4 +1,5 @@
 import { getBox, getMeta, listBoxes, mergeSynced, setMeta, type BoxRecord, type SyncedRecord } from './store.js';
+import { isAnalysisResult } from './analysis.js';
 
 export interface CloudBox extends SyncedRecord { version: string; bytes: number }
 export interface CloudPage { boxes: CloudBox[]; cursor: string; hasMore: boolean }
@@ -16,7 +17,9 @@ export function isCloudBox(value: unknown): value is CloudBox {
     && typeof record.height === 'number' && record.height > 0 && record.height <= 1600
     && typeof record.createdAt === 'string' && Number.isFinite(Date.parse(record.createdAt))
     && typeof record.syncedAt === 'string' && Number.isFinite(Date.parse(record.syncedAt))
-    && typeof record.version === 'string' && /^\d{1,18}$/.test(record.version);
+    && typeof record.version === 'string' && /^\d{1,18}$/.test(record.version)
+    && (record.analysisStatus === undefined || ['queued','processing','completed','failed'].includes(String(record.analysisStatus)))
+    && (record.analysis == null || isAnalysisResult(record.analysis));
 }
 export async function synchronize(ownerId: string, transport: SyncTransport, changed: () => void = () => {}) {
   if (!ownerId) throw new Error('Entre na sua conta.');

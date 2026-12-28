@@ -3,11 +3,12 @@ import { synchronize, type CloudBox, type CloudPage, type SyncTransport } from '
 
 export interface Account { id: string; email: string; name: string }
 export interface SyncState {
+  analysisAvailable: boolean;
   account: Account | null; available: boolean; status: 'local' | 'syncing' | 'synced' | 'offline' | 'error' | 'unavailable';
   pending: number; message: string;
   reconnectRequired?: boolean;
 }
-let state: SyncState = { account: null, available: false, status: 'local', pending: 0, message: 'Entre para ver suas fichas em outros aparelhos.' };
+let state: SyncState = { analysisAvailable: false, account: null, available: false, status: 'local', pending: 0, message: 'Entre para ver suas fichas em outros aparelhos.' };
 let running: Promise<void> | undefined;
 let queued = false;
 const subscribers = new Set<(state: SyncState, recordsChanged: boolean) => void>();
@@ -48,10 +49,10 @@ async function readSession(): Promise<Account | null> {
 export async function initSync() {
   try {
     if (!navigator.onLine) throw new Error('Sem conexão.');
-    const config = await (await api('config', {}, undefined, 2000)).json() as { syncAvailable?: boolean };
+    const config = await (await api('config', {}, undefined, 2000)).json() as { syncAvailable?: boolean; analysisAvailable?: boolean };
     if (!config.syncAvailable) throw new Error('Sincronização em preparação.');
     const account = await readSession();
-    state = { ...state, account, available: true, status: account ? 'syncing' : 'local', message: account ? 'Conectando suas fichas…' : 'Entre para ver suas fichas em outros aparelhos.' };
+    state = { ...state, analysisAvailable: Boolean(config.analysisAvailable), account, available: true, status: account ? 'syncing' : 'local', message: account ? 'Conectando suas fichas…' : 'Entre para ver suas fichas em outros aparelhos.' };
     await setMeta('lastAccount', account);
     setOwner(account?.id || '');
   } catch {
@@ -108,6 +109,12 @@ export async function signOut() {
   state = { ...state, account: null, status: 'local', pending: 0, message: 'Você saiu da conta. As fichas dela não aparecem neste acesso.' };
   sessionChannel?.postMessage('changed');
   emit(true);
+}
+export async function retryPhotoAnalysis(id: string) {
+  const ownerId = state.account?.id;
+  if (!ownerId || !state.analysisAvailable) throw new Error('Conecte sua conta para analisar.');
+  await api(`boxes/${encodeURIComponent(id)}/analysis/retry`, { method: 'POST' }, ownerId);
+  await kickSync();
 }
 sessionChannel?.addEventListener('message', () => {
   state = { ...state, reconnectRequired: true, status: 'error', message: 'A sessão mudou em outra aba. Conecte sua conta novamente.' };

@@ -12,6 +12,8 @@ export interface AppOptions {
   authHandler: RequestHandler;
   userId: (request: Request) => Promise<string | null>;
   healthy: () => Promise<void>;
+  analysisAvailable?: boolean;
+  retryAnalysis?: (clientId: string, id: string) => Promise<boolean>;
 }
 const idSchema = z.string().uuid();
 const captureDate = z.string().datetime({ offset: true });
@@ -29,7 +31,7 @@ export function createApp(options: AppOptions) {
     try { await options.healthy(); response.json({ ok: true }); }
     catch { response.status(503).json({ ok: false }); }
   });
-  app.get('/api/config', (_request, response) => response.json({ syncAvailable: options.googleConfigured }));
+  app.get('/api/config', (_request, response) => response.json({ syncAvailable: options.googleConfigured, analysisAvailable: Boolean(options.analysisAvailable) }));
   app.all('/api/auth/*splat', options.authHandler);
 
   app.use('/api/boxes', async (request, response, next) => {
@@ -72,6 +74,16 @@ export function createApp(options: AppOptions) {
       const photo = await options.boxes.photo(response.locals.clientId, id.data);
       if (!photo) { response.status(404).json({ error: 'Ficha não encontrada.' }); return; }
       response.type('image/jpeg').send(photo);
+    } catch (error) { next(error); }
+  });
+  app.post('/api/boxes/:id/analysis/retry', rateLimit({ windowMs: 60_000, limit: 5, keyGenerator: (_request, response) => response.locals.clientId as string, standardHeaders: 'draft-8', legacyHeaders: false }), async (request, response, next) => {
+    const id = idSchema.safeParse(request.params.id);
+    if (!id.success) { response.status(400).json({ error: 'Ficha inválida.' }); return; }
+    if (!options.analysisAvailable || !options.retryAnalysis) { response.status(503).json({ error: 'A análise de fotos ainda não está disponível.' }); return; }
+    try {
+      const changed = await options.retryAnalysis(response.locals.clientId, id.data);
+      if (!changed) { response.status(409).json({ error: 'A ficha não está aguardando nova tentativa.' }); return; }
+      response.status(202).json({ queued: true });
     } catch (error) { next(error); }
   });
   app.use((_request, response) => response.status(404).json({ error: 'Caminho não encontrado.' }));

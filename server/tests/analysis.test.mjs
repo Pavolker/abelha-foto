@@ -1,0 +1,109 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { OpenAIPhotoAnalyzer, AnalysisError, parseVisualAnalysis } from '../dist/analysis.js';
+
+const visual = () => ({ boxVisible: true, photoQuality: 'boa', summary: 'Caixa retangular de madeira aparente.', fields: {
+  shape: { value: 'Retangular', confidence: 'alta', evidence: 'Faces externas retas visíveis.' },
+  material: null, colors: null, entrance: null, visibleModules: null, cover: null, support: null, externalCondition: null, visibleMarkings: null,
+}, notes: ['A foto mostra apenas o exterior.'] });
+test('Contrato de visão: foto privada enviada como bytes, saída validada e sem persistência da resposta', async () => {
+  let request;
+  const analyzer = new OpenAIPhotoAnalyzer('local-fixture-only', 'gpt-5.4-mini', async (_url, init) => {
+    request = JSON.parse(init.body);
+    return Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(visual()) }] }] });
+  });
+  const result = await analyzer.analyze(Buffer.from('local-photo'));
+  assert.equal(result.fields.shape.value, 'Retangular');
+  assert.equal(result.fields.entrance, null);
+  assert.equal(result.schemaVersion, 1);
+  assert.equal(request.store, false);
+  assert.equal(request.text.format.strict, true);
+  assert.match(request.input[0].content[1].image_url, /^data:image\/jpeg;base64,/);
+  assert.ok(!JSON.stringify(request).includes('https://railway'));
+});
+test('Foto insuficiente nunca produz campos preenchidos; espécie é recusada pelo contrato', () => {
+  const noBox = parseVisualAnalysis({ ...visual(), boxVisible: false });
+  assert.ok(Object.values(noBox.fields).every(field => field === null));
+  const blurry = parseVisualAnalysis({ ...visual(), photoQuality: 'insuficiente' });
+  assert.ok(Object.values(blurry.fields).every(field => field === null));
+  assert.throws(() => parseVisualAnalysis({ ...visual(), species: 'inventada' }));
+  assert.throws(() => parseVisualAnalysis({ ...visual(), fields: { ...visual().fields, shape: { value: 'Incerto', confidence: 'baixa', evidence: 'Não visível' } } }));
+});
+test('Saldo insuficiente não dispara repetição automática; falha transitória pode repetir', async () => {
+  for (const code of ['insufficient_quota','credit_balance_exhausted']) {
+    const billing = new OpenAIPhotoAnalyzer('fixture-key', undefined, async () => Response.json({ error: { code } }, { status: 429 }));
+    await assert.rejects(billing.analyze(Buffer.from('photo')), error => error instanceof AnalysisError && error.code === 'billing' && !error.retryable);
+  }
+  const transient = new OpenAIPhotoAnalyzer('fixture-key', undefined, async () => new Response('', { status: 503 }));
+  await assert.rejects(transient.analyze(Buffer.from('photo')), error => error.retryable);
+});
+test('Resposta incompleta ou JSON inválido não vira dados de uma ficha', async () => {
+  for (const body of [{ status: 'incomplete', output: [] }, { status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: '{}' }] }] }]) {
+    const analyzer = new OpenAIPhotoAnalyzer('fixture-key', undefined, async () => Response.json(body));
+    await assert.rejects(analyzer.analyze(Buffer.from('photo')), error => error.code === 'invalid_response');
+  }
+});
+
+const database = process.env.TEST_DATABASE_URL;
+test('Fila PostgreSQL: repetição, cursores, limites e isolamento', { skip: !database }, async t => {
+  const { Pool } = await import('pg');
+  const { createAuth } = await import('../dist/auth.js');
+  const { migrate } = await import('../dist/migrate.js');
+  const { BoxRepository } = await import('../dist/boxes.js');
+  const { AnalysisQueue } = await import('../dist/analysis-worker.js');
+  const schema = `analysis_${crypto.randomUUID().replaceAll('-', '')}`;
+  const admin = new Pool({ connectionString: database });
+  await admin.query(`CREATE SCHEMA ${schema}`);
+  const pool = new Pool({ connectionString: database, options: `-c search_path=${schema}` });
+  try {
+    const auth = createAuth(pool, { APP_ORIGIN: 'http://localhost', BETTER_AUTH_SECRET: crypto.randomUUID()+crypto.randomUUID(), NODE_ENV: 'test' });
+    await migrate(pool, auth);
+    const a = crypto.randomUUID(), b = crypto.randomUUID();
+    await pool.query(`INSERT INTO "user"(id,name,email,"emailVerified","createdAt","updatedAt") VALUES ($1,'A',$2,true,now(),now()),($3,'B',$4,true,now(),now())`, [a,`${a}@example.invalid`,b,`${b}@example.invalid`]);
+    const files = new Map();
+    const photos = { async put(key, bytes) { files.set(key, bytes); }, async get(key) { return files.get(key); } };
+    const boxes = new BoxRepository(pool, photos), queue = new AnalysisQueue(pool);
+    const make = owner => boxes.save(owner, { id: crypto.randomUUID(), createdAt: new Date().toISOString(), photo: Buffer.from('immutable-photo'), width: 20, height: 20 });
+    const first = await make(a);
+    const result = { ...visual(), schemaVersion: 1, analyzedAt: new Date().toISOString(), model: 'fixture' };
+    await t.test('Dois workers não cobram duas vezes pela mesma fila; resultado chega pelo cursor incremental', async () => {
+      const claims = await Promise.all([queue.claim(),queue.claim()]);
+      const jobs = claims.filter(Boolean); assert.equal(jobs.length,1);
+      assert.equal(jobs[0].id,first.id);
+      assert.equal(await queue.finish(jobs[0],result),true);
+      const page = await boxes.list(a, first.version);
+      assert.equal(page.boxes.length,1); assert.equal(page.boxes[0].analysisStatus,'completed');
+      assert.equal(page.boxes[0].analysis.fields.shape.value,'Retangular');
+      assert.equal((await boxes.list(b,'0')).boxes.length,0);
+      assert.equal((await boxes.photo(a,first.id)).toString(),'immutable-photo');
+    });
+    await t.test('Resposta atrasada de uma concessão expirada não sobrescreve a nova tentativa', async () => {
+      await make(b);
+      const old = await queue.claim();
+      await pool.query(`UPDATE boxes SET analysis_available_at=now()-interval '1 second' WHERE client_id=$1 AND id=$2`,[old.client_id,old.id]);
+      const current = await queue.claim();
+      assert.notEqual(old.analysis_token,current.analysis_token);
+      assert.equal(await queue.finish(old,result),false);
+      assert.equal(await queue.finish(current,result),true);
+    });
+    await t.test('Limite diário adia o trabalho sem perder a foto; retry respeita proprietário e resultado pronto', async () => {
+      const next = await make(a);
+      assert.equal(await new AnalysisQueue(pool,1).claim(),null);
+      const row = (await pool.query('SELECT analysis_status,analysis_available_at FROM boxes WHERE client_id=$1 AND id=$2',[a,next.id])).rows[0];
+      assert.equal(row.analysis_status,'queued'); assert.ok(row.analysis_available_at > new Date());
+      assert.equal(await queue.retry(a,first.id),false);
+      await pool.query(`UPDATE boxes SET analysis_status='failed',analysis_error='billing' WHERE client_id=$1 AND id=$2`,[a,next.id]);
+      assert.equal(await queue.retry(b,next.id),false);
+      assert.equal(await queue.retry(a,next.id),true);
+      const job = await queue.claim();
+      await queue.finish(job,null,new AnalysisError('billing'));
+      const final = (await boxes.list(a,'0')).boxes.find(box => box.id===next.id);
+      assert.equal(final.analysisStatus,'failed'); assert.equal(final.analysisError,'billing');
+      assert.equal((await boxes.photo(a,next.id)).toString(),'immutable-photo');
+    });
+    await t.test('Migração repetida preserva fichas e resultados',async () => {
+      await migrate(pool,auth);
+      assert.equal((await boxes.list(a,'0')).boxes.find(box => box.id===first.id).analysisStatus,'completed');
+    });
+  } finally { await pool.end(); await admin.query(`DROP SCHEMA ${schema} CASCADE`); await admin.end(); }
+});

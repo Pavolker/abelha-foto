@@ -28,6 +28,18 @@ export async function migrate(pool: Pool, auth: Auth) {
         UNIQUE (client_id, number)
       );
       CREATE INDEX IF NOT EXISTS boxes_client_version ON boxes(client_id, version);
+      ALTER TABLE boxes ADD COLUMN IF NOT EXISTS analysis_status text NOT NULL DEFAULT 'queued';
+      ALTER TABLE boxes ADD COLUMN IF NOT EXISTS analysis_result jsonb;
+      ALTER TABLE boxes ADD COLUMN IF NOT EXISTS analysis_error text;
+      ALTER TABLE boxes ADD COLUMN IF NOT EXISTS analysis_attempts integer NOT NULL DEFAULT 0;
+      ALTER TABLE boxes ADD COLUMN IF NOT EXISTS analysis_token uuid;
+      ALTER TABLE boxes ADD COLUMN IF NOT EXISTS analysis_available_at timestamptz NOT NULL DEFAULT now();
+      CREATE INDEX IF NOT EXISTS boxes_analysis_queue ON boxes(analysis_available_at) WHERE analysis_status IN ('queued','processing');
+      CREATE TABLE IF NOT EXISTS analysis_usage (
+        client_id text NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+        day date NOT NULL, attempts integer NOT NULL DEFAULT 0,
+        PRIMARY KEY(client_id,day)
+      );
     `);
   } finally {
     await lock.query('SELECT pg_advisory_unlock(604262806)').catch(() => {});

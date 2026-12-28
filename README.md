@@ -2,7 +2,9 @@
 
 Uma foto cria a ficha, com número e data automáticos. A câmera continua aberta para a próxima caixa. Nenhum formulário é exigido para cadastrar a caixa; o acesso à conta serve para sincronizar os aparelhos.
 
-Nesta branch, o acesso opcional com Google e a sincronização estão implementados em Node.js/TypeScript + PostgreSQL + bucket privado no Railway. A infraestrutura e as credenciais Google já estão configuradas; a interface com sincronização está publicada e o login real está em validação. Veja [a arquitetura, a configuração e o que foi testado](docs/SINCRONIZACAO.md).
+Nesta branch, o acesso opcional com Google e a sincronização estão implementados em Node.js/TypeScript + PostgreSQL + bucket privado no Railway. A infraestrutura e as credenciais Google já estão configuradas; a interface com sincronização está publicada e o login real e a sincronização de quatro fotos entre celular e computador foram conferidos. Veja [a arquitetura, a configuração e o que foi testado](docs/SINCRONIZACAO.md).
+
+O estágio 2 acrescenta preenchimento visual da ficha em segundo plano, com campos desconhecidos preservados e confiança indicada. Veja [os campos, limites e estado da análise real](docs/ANALISE-FOTOS.md).
 
 Repositório: https://github.com/Pavolker/abelha-foto
 

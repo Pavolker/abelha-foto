@@ -1,5 +1,6 @@
 import { addRecords, listBoxes, claimGuestRecords, getOwner, type BoxRecord, type NewRecord } from './store.js';
-import { getSyncState, initSync, kickSync, onSyncChange, signInGoogle, signOut, type SyncState } from './sync.js';
+import { getSyncState, initSync, kickSync, onSyncChange, signInGoogle, signOut, retryPhotoAnalysis, type SyncState } from './sync.js';
+import { analysisLabels, isAnalysisResult } from './analysis.js';
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -26,6 +27,8 @@ let pending: NewRecord | undefined;
 let pendingOwner = '';
 let accountBusy = false;
 let detailURL: string | undefined;
+let detailId: string | undefined;
+let analysisBusy = false;
 let renderURLs: string[] = [];
 let exportURL: string | undefined;
 const dateFormat = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -90,7 +93,10 @@ function render() {
     const date = document.createElement('time');
     date.dateTime = record.createdAt;
     date.textContent = dateFormat.format(new Date(record.createdAt));
-    text.append(title, date);
+    const analysisBadge = document.createElement('span');
+    analysisBadge.className = 'analysis-badge';
+    analysisBadge.textContent = record.analysisStatus === 'completed' ? 'Ficha preenchida por foto' : record.analysisStatus === 'processing' ? 'Analisando foto…' : record.analysisStatus === 'failed' ? 'Análise pendente' : 'Dados visuais pendentes';
+    text.append(title, date, analysisBadge);
     info.append(text, icon('arrow'));
     button.append(img, info);
     button.addEventListener('click', () => openDetail(record));
@@ -136,6 +142,11 @@ function render() {
 async function refresh() {
   records = await listBoxes();
   render();
+  if (detailDialog.open && detailId) {
+    const current = records.find(record => record.id === detailId);
+    if (current) renderAnalysis(current);
+    else detailDialog.close();
+  }
 }
 function view(next: 'camera' | 'gallery') {
   currentView = next;
@@ -256,6 +267,7 @@ async function capture(source?: File) {
   } finally { busy = false; controls(); }
 }
 function openDetail(record: BoxRecord) {
+  detailId = record.id;
   if (detailURL) URL.revokeObjectURL(detailURL);
   detailURL = URL.createObjectURL(record.photo);
   element<HTMLImageElement>('detail-photo').src = detailURL;
@@ -263,10 +275,48 @@ function openDetail(record: BoxRecord) {
   element('detail-title').textContent = name(record.number);
   element('detail-date').textContent = `Cadastrada em ${dateFormat.format(new Date(record.createdAt))}, às ${timeFormat.format(new Date(record.createdAt))}.`;
   element('detail-storage').textContent = record.syncedAt ? 'Neste aparelho e na sua conta' : 'Salva neste aparelho';
+  renderAnalysis(record);
   const download = element<HTMLAnchorElement>('photo-download');
   download.href = detailURL;
   download.download = `caixa-${String(record.number).padStart(3, '0')}.jpg`;
   detailDialog.showModal();
+}
+function renderAnalysis(record: BoxRecord) {
+  const result = record.analysis && isAnalysisResult(record.analysis) ? record.analysis : null;
+  let status = 'Entre na sua conta para preencher esta ficha pela foto.';
+  if (record.ownerId) {
+    status = !record.syncedAt ? 'A foto será analisada depois da sincronização.'
+      : !getSyncState().analysisAvailable && !result ? 'A análise de fotos está em preparação.'
+      : record.analysisStatus === 'processing' ? 'Analisando a foto. Você pode continuar fotografando.'
+      : record.analysisStatus === 'completed' && result ? 'Sugestões geradas a partir da foto. Confira os dados antes de usá-los.'
+      : record.analysisStatus === 'failed' ? record.analysisError === 'billing' ? 'A análise aguarda a liberação de saldo da API. Sua foto está salva.' : 'Não foi possível concluir a análise. Sua foto está salva; você pode tentar novamente.'
+      : 'Foto na fila de análise. A ficha será preenchida automaticamente.';
+  }
+  element('analysis-status').textContent = status;
+  element('analysis-summary').textContent = result?.summary || '';
+  element('analysis-summary').hidden = !result;
+  element('analysis-meta').textContent = result ? `Gerada em ${dateFormat.format(new Date(result.analyzedAt))} · Qualidade da foto: ${result.photoQuality}.` : '';
+  const fields = element('analysis-fields');
+  fields.replaceChildren();
+  for (const key of Object.keys(analysisLabels) as (keyof typeof analysisLabels)[]) {
+    const row = document.createElement('div');
+    const label = document.createElement('dt'); label.textContent = analysisLabels[key];
+    const value = document.createElement('dd');
+    const field = result?.fields[key];
+    const text = document.createElement('span'); text.textContent = field?.value || 'Não identificado';
+    value.append(text);
+    if (field) {
+      const confidence = document.createElement('small'); confidence.className = 'analysis-confidence';
+      confidence.textContent = `Confiança ${field.confidence === 'alta' ? 'alta' : 'média'} · ${field.evidence}`;
+      value.append(confidence);
+    }
+    row.append(label, value); fields.append(row);
+  }
+  const notes = element('analysis-notes'); notes.replaceChildren();
+  for (const note of result?.notes || []) { const item = document.createElement('li'); item.textContent = note; notes.append(item); }
+  const retry = element<HTMLButtonElement>('analysis-retry');
+  retry.hidden = record.analysisStatus !== 'failed' || !getSyncState().analysisAvailable || !getSyncState().account;
+  retry.disabled = analysisBusy || !navigator.onLine;
 }
 function openBackup() {
   element('backup-message').textContent = '';
@@ -331,7 +381,7 @@ async function importBackup(file: File) {
       const mime = raw.photo.slice(5, raw.photo.indexOf(';'));
       const photo = await photoFromFile(new Blob([bytes], { type: mime }));
       const preferredNumber = typeof raw.number === 'number' && Number.isSafeInteger(raw.number) && raw.number > 0 && raw.number < 1_000_000_000 ? raw.number : undefined;
-      restored.push({ id: raw.id, createdAt: new Date(raw.createdAt).toISOString(), preferredNumber, ...photo });
+      restored.push({ id: raw.id, createdAt: new Date(raw.createdAt).toISOString(), preferredNumber, ...photo, analysis: isAnalysisResult(raw.analysis) ? raw.analysis : undefined });
       known.add(raw.id);
     }
     const saved = await addRecords(restored);
@@ -427,7 +477,14 @@ element('export').addEventListener('click', () => void exportBackup());
 element('import').addEventListener('click', () => backupInput.click());
 backupInput.addEventListener('change', () => { const file = backupInput.files?.[0]; if (file) void importBackup(file); });
 for (const close of document.querySelectorAll<HTMLElement>('[data-close]')) close.addEventListener('click', () => close.closest('dialog')?.close());
-detailDialog.addEventListener('close', () => { if (detailURL) URL.revokeObjectURL(detailURL); detailURL = undefined; });
+detailDialog.addEventListener('close', () => { if (detailURL) URL.revokeObjectURL(detailURL); detailURL = undefined; detailId = undefined; });
+element('analysis-retry').addEventListener('click', async () => {
+  if (!detailId || analysisBusy) return;
+  analysisBusy = true; element<HTMLButtonElement>('analysis-retry').disabled = true;
+  try { await retryPhotoAnalysis(detailId); }
+  catch { element('analysis-status').textContent = 'Não foi possível agendar agora. Confira a conexão e tente novamente.'; }
+  finally { analysisBusy = false; element<HTMLButtonElement>('analysis-retry').disabled = !navigator.onLine; }
+});
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopCamera(); });
 window.addEventListener('pagehide', stopCamera);
 channel?.addEventListener('message', () => void refresh().catch(() => message('Não foi possível atualizar a lista. Reabra o aplicativo.', 'error')));
