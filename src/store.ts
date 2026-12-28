@@ -6,6 +6,11 @@ export interface BoxRecord {
 }
 export type NewRecord = Omit<BoxRecord, 'number' | 'ownerId' | 'syncedAt'> & { preferredNumber?: number };
 export type SyncedRecord = Pick<BoxRecord, 'id' | 'number' | 'createdAt' | 'width' | 'height' | 'analysisStatus' | 'analysis' | 'analysisError'> & { syncedAt: string };
+type StoredRecord = Omit<BoxRecord, 'photo'> & { photo?: Blob; photoBytes?: ArrayBuffer; photoType?: string };
+function fromStored(raw: StoredRecord): BoxRecord {
+  const { photoBytes, photoType, photo, ...metadata } = raw;
+  return { ...metadata, photo: photoBytes ? new Blob([photoBytes], { type: photoType || 'image/jpeg' }) : photo || new Blob([], { type: 'image/jpeg' }) };
+}
 const DATABASE = 'caixa-photo-v1';
 let connection: Promise<IDBDatabase> | undefined;
 let activeOwner = '';
@@ -15,7 +20,9 @@ export const setOwner = (id: string) => { activeOwner = id; };
 export function openDatabase(): Promise<IDBDatabase> {
   if (connection) return connection;
   connection = new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE, 2);
+    // v3 stores photo bytes rather than reusing IndexedDB-backed Blob handles.
+    // Existing v1/v2 photos remain readable and migrate on their next write.
+    const request = indexedDB.open(DATABASE, 3);
     request.onupgradeneeded = event => {
       const db = request.result;
       const tx = request.transaction!;
@@ -72,7 +79,7 @@ export async function listBoxes(ownerId = activeOwner): Promise<BoxRecord[]> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction('records', 'readonly');
     const request = tx.objectStore('records').index('owner').getAll(ownerId);
-    tx.oncomplete = () => resolve((request.result as BoxRecord[]).sort((a, b) => b.number - a.number));
+    tx.oncomplete = () => resolve((request.result as StoredRecord[]).map(fromStored).sort((a, b) => b.number - a.number));
     tx.onabort = tx.onerror = () => reject(tx.error);
   });
 }
@@ -81,11 +88,15 @@ export async function getBox(id: string, ownerId = activeOwner): Promise<BoxReco
   return new Promise((resolve, reject) => {
     const tx = db.transaction('records', 'readonly');
     const request = tx.objectStore('records').get([ownerId, id]);
-    tx.oncomplete = () => resolve(request.result as BoxRecord | undefined);
+    tx.oncomplete = () => resolve(request.result ? fromStored(request.result as StoredRecord) : undefined);
     tx.onabort = tx.onerror = () => reject(tx.error);
   });
 }
 export async function addRecords(records: NewRecord[], ownerId = activeOwner): Promise<BoxRecord[]> {
+  // Read Blob bytes before opening the IDB transaction: awaiting inside it
+  // can close the transaction early in Safari.
+  const photos = await Promise.all(records.map(async record => ({ bytes: await record.photo.arrayBuffer(), type: record.photo.type })));
+  if (photos.some(photo => photo.bytes.byteLength === 0)) throw new Error('A foto está vazia.');
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(['records', 'meta'], 'readwrite');
@@ -97,6 +108,7 @@ export async function addRecords(records: NewRecord[], ownerId = activeOwner): P
       let next = (counterRequest.result as number | undefined) || 1;
       let index = 0;
       const advance = () => {
+        const photo = photos[index];
         const record = records[index++];
         if (!record) { meta.put(next, `next:${ownerId}`); return; }
         const exists = boxes.getKey([ownerId, record.id]);
@@ -105,7 +117,8 @@ export async function addRecords(records: NewRecord[], ownerId = activeOwner): P
           const save = (number: number) => {
             const entry: BoxRecord = { id: record.id, number, ownerId, photo: record.photo, width: record.width, height: record.height, createdAt: record.createdAt, analysis: record.analysis };
             next = Math.max(next, number + 1);
-            boxes.add(entry); saved.push(entry); advance();
+            const { photo: _photo, ...metadata } = entry;
+            boxes.add({ ...metadata, photoBytes: photo.bytes, photoType: photo.type }); saved.push(entry); advance();
           };
           if (record.preferredNumber && Number.isSafeInteger(record.preferredNumber) && record.preferredNumber > 0) {
             const occupied = boxes.index('ownerNumber').getKey([ownerId, record.preferredNumber]);
@@ -121,6 +134,11 @@ export async function addRecords(records: NewRecord[], ownerId = activeOwner): P
 }
 export async function mergeSynced(record: SyncedRecord, photo: Blob | undefined, ownerId = activeOwner): Promise<void> {
   if (!ownerId) throw new Error('Uma ficha sincronizada precisa de uma conta.');
+  const source = photo || (await getBox(record.id, ownerId))?.photo;
+  let photoBytes: ArrayBuffer | undefined;
+  try { photoBytes = await source?.arrayBuffer(); }
+  catch (error) { if (photo) throw error; }
+  if (photo && !photoBytes?.byteLength) throw new Error('A foto recebida está vazia.');
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(['records', 'meta'], 'readwrite');
@@ -128,26 +146,48 @@ export async function mergeSynced(record: SyncedRecord, photo: Blob | undefined,
     const meta = tx.objectStore('meta');
     const existing = boxes.get([ownerId, record.id]);
     existing.onsuccess = () => {
-      const local = existing.result as BoxRecord | undefined;
+      const local = existing.result as StoredRecord | undefined;
       if (!photo && !local) { tx.abort(); return; }
       const counter = meta.get(`next:${ownerId}`);
       counter.onsuccess = () => {
         let next = Math.max((counter.result as number | undefined) || 1, record.number + 1);
         const occupied = boxes.index('ownerNumber').get([ownerId, record.number]);
         occupied.onsuccess = () => {
-          const other = occupied.result as BoxRecord | undefined;
+          const other = occupied.result as StoredRecord | undefined;
           if (other && other.id !== record.id) {
             if (other.syncedAt) { tx.abort(); return; }
             // Pending offline numbers are provisional. Preserve both photos.
             boxes.put({ ...other, number: next++ });
           }
-          boxes.put({ id: record.id, ownerId, number: record.number, createdAt: record.createdAt, width: record.width, height: record.height, syncedAt: record.syncedAt, photo: photo || local!.photo, analysisStatus: record.analysisStatus, analysis: record.analysis === undefined ? local?.analysis : record.analysis, analysisError: record.analysisError });
+          const bytes = photo ? photoBytes : local?.photoBytes || photoBytes;
+          boxes.put({ id: record.id, ownerId, number: record.number, createdAt: record.createdAt, width: record.width, height: record.height, syncedAt: record.syncedAt,
+            ...(bytes?.byteLength ? { photoBytes: bytes, photoType: source?.type || local?.photoType || 'image/jpeg' } : { photo: local?.photo }),
+            analysisStatus: record.analysisStatus, analysis: record.analysis === undefined ? local?.analysis : record.analysis, analysisError: record.analysisError });
           meta.put(next, `next:${ownerId}`);
         };
       };
     };
     tx.oncomplete = () => resolve();
     tx.onabort = tx.onerror = () => reject(tx.error || new Error('Não foi possível conciliar as fichas.'));
+  });
+}
+export async function replacePhoto(id: string, photo: Blob, ownerId: string): Promise<void> {
+  if (!ownerId) throw new Error('Entre na sua conta para recuperar a foto.');
+  const bytes = await photo.arrayBuffer();
+  if (!bytes.byteLength || bytes.byteLength > 5 * 1024 * 1024 || photo.type !== 'image/jpeg') throw new Error('Foto recebida inválida.');
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('records', 'readwrite');
+    const store = tx.objectStore('records');
+    const request = store.get([ownerId, id]);
+    request.onsuccess = () => {
+      const current = request.result as StoredRecord | undefined;
+      if (!current?.syncedAt) { tx.abort(); return; }
+      const { photo: _legacyPhoto, ...metadata } = current;
+      store.put({ ...metadata, photoBytes: bytes, photoType: photo.type });
+    };
+    tx.oncomplete = () => resolve();
+    tx.onabort = tx.onerror = () => reject(tx.error || new Error('Ficha não encontrada na conta.'));
   });
 }
 export async function claimGuestRecords(ownerId: string): Promise<number> {

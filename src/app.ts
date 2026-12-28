@@ -1,5 +1,5 @@
 import { addRecords, listBoxes, claimGuestRecords, getOwner, type BoxRecord, type NewRecord } from './store.js';
-import { getSyncState, initSync, kickSync, onSyncChange, signInGoogle, signOut, retryPhotoAnalysis, type SyncState } from './sync.js';
+import { getSyncState, initSync, kickSync, onSyncChange, signInGoogle, signOut, retryPhotoAnalysis, recoverPhoto, type SyncState } from './sync.js';
 import { analysisLabels, isAnalysisResult, visibleObservation } from './analysis.js';
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -66,6 +66,14 @@ function imageURL(photo: Blob): string {
   renderURLs.push(url);
   return url;
 }
+function watchPhoto(image: HTMLImageElement, record: BoxRecord) {
+  image.onerror = () => {
+    if (!image.isConnected || !record.syncedAt || !record.ownerId || record.ownerId !== getOwner()) return;
+    void recoverPhoto(record.id).catch(() => {
+      image.alt = `Foto da ${name(record.number)} indisponível neste aparelho. Reabra com internet para recuperar.`;
+    });
+  };
+}
 function render() {
   for (const url of renderURLs) URL.revokeObjectURL(url);
   renderURLs = [];
@@ -82,9 +90,10 @@ function render() {
     button.className = 'box-card';
     button.setAttribute('aria-label', `Abrir ficha da ${name(record.number)}`);
     const img = document.createElement('img');
+    watchPhoto(img, record);
     img.src = imageURL(record.photo);
     img.alt = `Foto da ${name(record.number)}`;
-    img.loading = 'lazy';
+    img.loading = gallery.children.length < 8 ? 'eager' : 'lazy';
     const info = document.createElement('div');
     info.className = 'card-info';
     const text = document.createElement('div');
@@ -109,6 +118,7 @@ function render() {
     button.className = 'last-card';
     button.setAttribute('aria-label', `Abrir última ficha, ${name(last.number)}`);
     const img = document.createElement('img');
+    watchPhoto(img, last);
     img.src = imageURL(last.photo);
     img.alt = `Foto da ${name(last.number)}`;
     const meta = document.createElement('div');
@@ -144,7 +154,7 @@ async function refresh() {
   render();
   if (detailDialog.open && detailId) {
     const current = records.find(record => record.id === detailId);
-    if (current) renderAnalysis(current);
+    if (current) { setDetailPhoto(current); renderAnalysis(current); }
     else detailDialog.close();
   }
 }
@@ -266,19 +276,23 @@ async function capture(source?: File) {
     message(error instanceof Error ? error.message : 'Não foi possível ler a foto. Use uma imagem JPG, PNG ou WebP.', 'error');
   } finally { busy = false; controls(); }
 }
-function openDetail(record: BoxRecord) {
-  detailId = record.id;
+function setDetailPhoto(record: BoxRecord) {
   if (detailURL) URL.revokeObjectURL(detailURL);
   detailURL = URL.createObjectURL(record.photo);
+  watchPhoto(element<HTMLImageElement>('detail-photo'), record);
   element<HTMLImageElement>('detail-photo').src = detailURL;
   element<HTMLImageElement>('detail-photo').alt = `Foto cadastrada para ${name(record.number)}`;
+  const download = element<HTMLAnchorElement>('photo-download');
+  download.href = detailURL;
+  download.download = `caixa-${String(record.number).padStart(3, '0')}.jpg`;
+}
+function openDetail(record: BoxRecord) {
+  detailId = record.id;
+  setDetailPhoto(record);
   element('detail-title').textContent = name(record.number);
   element('detail-date').textContent = `Cadastrada em ${dateFormat.format(new Date(record.createdAt))}, às ${timeFormat.format(new Date(record.createdAt))}.`;
   element('detail-storage').textContent = record.syncedAt ? 'Neste aparelho e na sua conta' : 'Salva neste aparelho';
   renderAnalysis(record);
-  const download = element<HTMLAnchorElement>('photo-download');
-  download.href = detailURL;
-  download.download = `caixa-${String(record.number).padStart(3, '0')}.jpg`;
   detailDialog.showModal();
 }
 function renderAnalysis(record: BoxRecord) {

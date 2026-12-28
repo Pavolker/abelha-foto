@@ -1,4 +1,4 @@
-import { getBox, getMeta, listBoxes, mergeSynced, setMeta, type BoxRecord, type SyncedRecord } from './store.js';
+import { getBox, getMeta, listBoxes, mergeSynced, replacePhoto, setMeta, type BoxRecord, type SyncedRecord } from './store.js';
 import { isAnalysisResult } from './analysis.js';
 
 export interface CloudBox extends SyncedRecord { version: string; bytes: number }
@@ -7,6 +7,12 @@ export interface SyncTransport {
   upload(record: BoxRecord): Promise<CloudBox>;
   list(cursor: string): Promise<CloudPage>;
   photo(id: string): Promise<Blob>;
+}
+export async function recoverSyncedPhoto(ownerId: string, id: string, transport: Pick<SyncTransport, 'photo'>) {
+  const local = await getBox(id, ownerId);
+  if (!ownerId || !local?.syncedAt) throw new Error('Esta foto ainda não está na conta.');
+  const photo = await transport.photo(id);
+  await replacePhoto(id, photo, ownerId);
 }
 export async function prepareAnalysisSync(ownerId: string) {
   if (!ownerId || await getMeta<number>(`analysisSchema:${ownerId}`) === 1) return;

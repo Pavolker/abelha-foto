@@ -33,11 +33,11 @@ ANALYSIS_ENABLED=true
 ANALYSIS_DAILY_LIMIT=50
 ```
 
-As migrações são aditivas e não removem fichas nem fotos. Na primeira abertura do estágio 2 por conta, o cursor é reiniciado para repuxar os novos metadados das fichas antigas uma única vez, sem baixar fotos já locais. O frontend inclui `analysis.js` no cache offline; o banco IndexedDB mantém sua versão e preserva as quatro fichas anteriores.
+As migrações são aditivas e não removem fichas nem fotos. Na primeira abertura do estágio 2 por conta, o cursor é reiniciado para repuxar os novos metadados das fichas antigas uma única vez, sem baixar fotos já locais. O frontend inclui `analysis.js` no cache offline; o banco IndexedDB v3 preserva as quatro fichas anteriores e armazena fotos como bytes para não reutilizar referências de Blob persistidas ao atualizar metadados.
 
 ## Verificação real
 
-Passaram 12 testes do frontend e 19 do backend, incluindo PostgreSQL real descartável. Cobrem preservação de fotos, sincronização de metadados incrementais, concorrência entre workers, resposta atrasada, isolamento entre clientes, limite diário, migração repetida, acesso à nova tentativa e respostas incompletas/inválidas. A ficha foi conferida no navegador com resultados fictícios apenas em um servidor local de testes, fora do repositório de produção.
+Passaram 15 testes do frontend e 19 do backend, incluindo PostgreSQL real descartável. Cobrem preservação de fotos, sincronização de metadados incrementais, concorrência entre workers, resposta atrasada, isolamento entre clientes, limite diário, migração repetida, acesso à nova tentativa e respostas incompletas/inválidas. A ficha foi conferida no navegador com resultados fictícios apenas em um servidor local de testes, fora do repositório de produção.
 
 Na validação de 28/12/2026, a primeira chamada respondeu HTTP 429 com `credit_balance_exhausted`. A fila parou na primeira tentativa de cada ficha. Após o responsável recarregar os créditos, as quatro fotos reais foram reenviadas pelo botão do próprio aplicativo e receberam análises concluídas. As fichas e fotos continuaram com os mesmos números, de 001 a 004.
 
@@ -46,3 +46,12 @@ A revisão no navegador confirmou descrições de formato, cores, entrada, cober
 O modelo escolhido foi confirmado na lista de modelos disponível para a conta. Nenhuma compra, recarga ou alteração financeira foi efetuada pelo agente. A chave foi criada com autorização e guardada no arquivo local aprovado e no serviço backend Railway.
 
 Referências: [visão](https://developers.openai.com/api/docs/guides/images-vision), [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs), [GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini).
+
+
+## Recuperação de fotos no Safari
+
+Após a primeira publicação, foi observada no Safari a falha das fotos 001, 002 e 003 tanto na galeria como na ficha; as cópias do servidor continuavam disponíveis. O IndexedDB v3 preserva registros legados e grava o conteúdo das fotos como ArrayBuffer, reconstruindo um Blob novo para exibição. Leituras assíncronas dos bytes acontecem antes da transação de escrita. Atualizações da análise preservam os bytes locais.
+
+Uma falha de carregamento dispara a recuperação autenticada da cópia do servidor. A operação substitui somente os bytes locais da foto; não cria ficha, não muda numeração, proprietário, análise ou cursor, e não faz nova chamada de IA. Requisições simultâneas da mesma foto são agrupadas, com no máximo duas tentativas por foto por abertura do app. A foto existente permanece intacta se a rede ou a validação da resposta falhar. A recuperação exige que a ficha já esteja sincronizada e pertença à conta atual. As primeiras oito miniaturas são carregadas sem lazy loading.
+
+Os testes adicionais cobrem migração v2→v3, recuperação com preservação de metadados, atualizações repetidas, falha de rede, resposta inválida e isolamento de contas. A validação final deve incluir a galeria e a foto ampliada no Safari, inclusive após recarregar a página.

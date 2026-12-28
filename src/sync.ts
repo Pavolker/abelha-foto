@@ -1,5 +1,5 @@
 import { getMeta, getOwner, listBoxes, setMeta, setOwner, type BoxRecord } from './store.js';
-import { synchronize, prepareAnalysisSync, type CloudBox, type CloudPage, type SyncTransport } from './sync-core.js';
+import { synchronize, prepareAnalysisSync, recoverSyncedPhoto, type CloudBox, type CloudPage, type SyncTransport } from './sync-core.js';
 
 export interface Account { id: string; email: string; name: string }
 export interface SyncState {
@@ -12,6 +12,8 @@ let state: SyncState = { analysisAvailable: false, account: null, available: fal
 let running: Promise<void> | undefined;
 let queued = false;
 const subscribers = new Set<(state: SyncState, recordsChanged: boolean) => void>();
+const photoRepairs = new Map<string, Promise<void>>();
+const photoRepairAttempts = new Map<string, number>();
 const sessionChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('caixa-session') : undefined;
 export const getSyncState = () => state;
 export function onSyncChange(listener: (state: SyncState, recordsChanged: boolean) => void) {
@@ -116,6 +118,21 @@ export async function retryPhotoAnalysis(id: string) {
   if (!ownerId || !state.analysisAvailable) throw new Error('Conecte sua conta para analisar.');
   await api(`boxes/${encodeURIComponent(id)}/analysis/retry`, { method: 'POST' }, ownerId);
   await kickSync();
+}
+export async function recoverPhoto(id: string) {
+  const ownerId = state.account?.id;
+  if (!ownerId || ownerId !== getOwner() || !navigator.onLine || state.reconnectRequired) throw new Error('Conecte sua conta para recuperar a foto.');
+  const key = `${ownerId}:${id}`;
+  const existing = photoRepairs.get(key);
+  if (existing) return existing;
+  const attempts = photoRepairAttempts.get(key) || 0;
+  if (attempts >= 2) throw new Error('Reabra o aplicativo para tentar recuperar a foto novamente.');
+  photoRepairAttempts.set(key, attempts + 1);
+  const repair = recoverSyncedPhoto(ownerId, id, transport(ownerId)).then(() => {
+    if (ownerId === getOwner()) emit(true);
+  }).finally(() => photoRepairs.delete(key));
+  photoRepairs.set(key, repair);
+  return repair;
 }
 sessionChannel?.addEventListener('message', () => {
   state = { ...state, reconnectRequired: true, status: 'error', message: 'A sessão mudou em outra aba. Conecte sua conta novamente.' };
