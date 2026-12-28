@@ -11,6 +11,7 @@
   },
   "devDependencies": {
     "fake-indexeddb": "6.2.9",
+    "railway": "3.26.0",
     "typescript": "7.1.2"
   }
 }
