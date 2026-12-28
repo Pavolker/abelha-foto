@@ -8,6 +8,8 @@ self.addEventListener('activate', event => {
 });
 self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET' || new URL(event.request.url).origin !== self.location.origin) return;
+  // Account/session responses and private photos never enter a shared cache.
+  if (new URL(event.request.url).pathname.startsWith('/api/')) return;
   // Versioned app shell: never mix new HTML with old JavaScript while offline.
   event.respondWith(caches.open(CACHE).then(async cache => {
     const cached = await cache.match(event.request);

@@ -1,0 +1,50 @@
+import { getBox, getMeta, listBoxes, mergeSynced, setMeta, type BoxRecord, type SyncedRecord } from './store.js';
+
+export interface CloudBox extends SyncedRecord { version: string; bytes: number }
+export interface CloudPage { boxes: CloudBox[]; cursor: string; hasMore: boolean }
+export interface SyncTransport {
+  upload(record: BoxRecord): Promise<CloudBox>;
+  list(cursor: string): Promise<CloudPage>;
+  photo(id: string): Promise<Blob>;
+}
+export function isCloudBox(value: unknown): value is CloudBox {
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Record<string, unknown>;
+  return typeof record.id === 'string' && /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(record.id)
+    && typeof record.number === 'number' && Number.isSafeInteger(record.number) && record.number > 0
+    && typeof record.width === 'number' && record.width > 0 && record.width <= 1600
+    && typeof record.height === 'number' && record.height > 0 && record.height <= 1600
+    && typeof record.createdAt === 'string' && Number.isFinite(Date.parse(record.createdAt))
+    && typeof record.syncedAt === 'string' && Number.isFinite(Date.parse(record.syncedAt))
+    && typeof record.version === 'string' && /^\d{1,18}$/.test(record.version);
+}
+export async function synchronize(ownerId: string, transport: SyncTransport, changed: () => void = () => {}) {
+  if (!ownerId) throw new Error('Entre na sua conta.');
+  const pending = (await listBoxes(ownerId)).filter(record => !record.syncedAt).reverse();
+  for (const entry of pending) {
+    const current = await getBox(entry.id, ownerId);
+    if (!current || current.syncedAt) continue;
+    const receipt = await transport.upload(current);
+    if (!isCloudBox(receipt) || receipt.id !== entry.id) throw new Error('Resposta de sincronização inválida.');
+    await mergeSynced(receipt, undefined, ownerId);
+    changed();
+  }
+  let cursor = await getMeta<string>(`cursor:${ownerId}`) || '0';
+  for (;;) {
+    const page = await transport.list(cursor);
+    if (!Array.isArray(page.boxes) || typeof page.hasMore !== 'boolean' || typeof page.cursor !== 'string' || !/^\d{1,18}$/.test(page.cursor) || page.boxes.length > 100 || (page.hasMore && page.cursor === cursor)) throw new Error('Lista de sincronização inválida.');
+    for (const record of page.boxes) {
+      if (!isCloudBox(record)) throw new Error('Ficha recebida inválida.');
+      const local = await getBox(record.id, ownerId);
+      const photo = local ? undefined : await transport.photo(record.id);
+      if (photo && (photo.size === 0 || photo.size > 5 * 1024 * 1024 || photo.type !== 'image/jpeg')) throw new Error('Foto recebida inválida.');
+      await mergeSynced(record, photo, ownerId);
+      changed();
+    }
+    // Advance only after every photo in the page is committed locally. A
+    // failed download repeats the page safely rather than skipping a photo.
+    cursor = page.cursor;
+    await setMeta(`cursor:${ownerId}`, cursor);
+    if (!page.hasMore) break;
+  }
+}

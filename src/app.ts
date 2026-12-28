@@ -1,4 +1,5 @@
-import { addRecords, listBoxes, type BoxRecord, type NewRecord } from './store.js';
+import { addRecords, listBoxes, claimGuestRecords, getOwner, type BoxRecord, type NewRecord } from './store.js';
+import { getSyncState, initSync, kickSync, onSyncChange, signInGoogle, signOut, type SyncState } from './sync.js';
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -12,6 +13,7 @@ const backupInput = element<HTMLInputElement>('backup-input');
 const frame = element('camera-frame');
 const detailDialog = element<HTMLDialogElement>('detail-dialog');
 const backupDialog = element<HTMLDialogElement>('backup-dialog');
+const accountDialog = element<HTMLDialogElement>('account-dialog');
 const channel = 'BroadcastChannel' in window ? new BroadcastChannel('caixa-records') : undefined;
 let records: BoxRecord[] = [];
 let stream: MediaStream | undefined;
@@ -21,6 +23,8 @@ let busy = false;
 let databaseReady = false;
 let currentView: 'camera' | 'gallery' = 'camera';
 let pending: NewRecord | undefined;
+let pendingOwner = '';
+let accountBusy = false;
 let detailURL: string | undefined;
 let renderURLs: string[] = [];
 let exportURL: string | undefined;
@@ -48,6 +52,10 @@ function controls() {
   element<HTMLButtonElement>('retry-save').disabled = busy;
   element<HTMLButtonElement>('discard-photo').disabled = busy;
   element('save-recovery').hidden = !pending;
+  for (const id of ['account-open', 'account-inline']) element<HTMLButtonElement>(id).disabled = busy || Boolean(pending) || accountBusy || !databaseReady;
+  element<HTMLButtonElement>('google-signin').disabled = busy || Boolean(pending) || accountBusy || !getSyncState().available;
+  element<HTMLButtonElement>('signout').disabled = accountBusy || busy || Boolean(pending) || Boolean(getSyncState().reconnectRequired);
+  element<HTMLButtonElement>('claim-guest').disabled = accountBusy;
   frame.setAttribute('aria-busy', String(busy));
 }
 function imageURL(photo: Blob): string {
@@ -101,7 +109,7 @@ function render() {
     meta.className = 'last-meta';
     const saved = document.createElement('span');
     saved.className = 'saved';
-    saved.append(icon('check'), 'FICHA SALVA');
+    saved.append(icon('check'), last.syncedAt ? 'SINCRONIZADA' : 'SALVA NO APARELHO');
     const title = document.createElement('strong');
     title.textContent = name(last.number);
     const date = document.createElement('p');
@@ -113,6 +121,16 @@ function render() {
     button.append(img, meta);
     button.addEventListener('click', () => openDetail(last));
     element('last-card').replaceWith(button);
+  } else {
+    const empty = document.createElement('div');
+    empty.id = 'last-card';
+    empty.className = 'last-card empty';
+    const outline = document.createElement('div');
+    outline.className = 'empty-outline'; outline.append(icon('box'));
+    const title = document.createElement('h3'); title.textContent = 'O primeiro registro é só uma foto.';
+    const text = document.createElement('p'); text.textContent = 'A foto e o número da caixa vão aparecer aqui.';
+    empty.append(outline, title, text);
+    element('last-card').replaceWith(empty);
   }
 }
 async function refresh() {
@@ -204,14 +222,15 @@ async function photoFromFile(file: Blob) {
 async function persistPending() {
   if (!pending) return;
   try {
-    const [saved] = await addRecords([pending]);
+    const [saved] = await addRecords([pending], pendingOwner);
     pending = undefined;
     // Success is announced only after the IndexedDB transaction has committed.
-    if (saved) records.unshift(saved);
+    if (saved && pendingOwner === getOwner()) records.unshift(saved);
     render();
     message(`${name(saved?.number || records[0].number)} criada. Pode fotografar a próxima.`, 'success');
     channel?.postMessage('updated');
     if (navigator.storage?.persist) void navigator.storage.persist().catch(() => false);
+    void kickSync();
   } catch (error) {
     message(error instanceof DOMException && error.name === 'QuotaExceededError' ? 'Sem espaço para salvar. A foto está aguardando: libere espaço e tente salvar novamente.' : 'A ficha não foi salva. Sua foto está aguardando; toque em “Tentar salvar novamente”.', 'error');
   }
@@ -220,6 +239,7 @@ async function capture(source?: File) {
   if (busy || pending || !databaseReady) return;
   if (!source && (!stream || video.readyState < 2)) return;
   busy = true;
+  pendingOwner = getOwner();
   controls();
   message('Criando sua ficha…');
   try {
@@ -242,6 +262,7 @@ function openDetail(record: BoxRecord) {
   element<HTMLImageElement>('detail-photo').alt = `Foto cadastrada para ${name(record.number)}`;
   element('detail-title').textContent = name(record.number);
   element('detail-date').textContent = `Cadastrada em ${dateFormat.format(new Date(record.createdAt))}, às ${timeFormat.format(new Date(record.createdAt))}.`;
+  element('detail-storage').textContent = record.syncedAt ? 'Neste aparelho e na sua conta' : 'Salva neste aparelho';
   const download = element<HTMLAnchorElement>('photo-download');
   download.href = detailURL;
   download.download = `caixa-${String(record.number).padStart(3, '0')}.jpg`;
@@ -316,6 +337,7 @@ async function importBackup(file: File) {
     const saved = await addRecords(restored);
     await refresh();
     channel?.postMessage('updated');
+    void kickSync();
     backupMessage(saved.length ? `${saved.length} ${saved.length === 1 ? 'ficha restaurada' : 'fichas restauradas'}. As fichas atuais foram mantidas.` : 'Todas as fichas deste backup já estão aqui. Nenhuma duplicata criada.');
   } catch (error) { backupMessage(error instanceof Error ? `Não foi possível restaurar: ${error.message}` : 'Não foi possível restaurar. Nenhuma ficha foi alterada.', true); }
   finally { button.disabled = false; exportButton.disabled = records.length === 0; backupInput.value = ''; }
@@ -345,6 +367,62 @@ element('tab-camera').addEventListener('click', () => view('camera'));
 element('tab-gallery').addEventListener('click', () => view('gallery'));
 for (const id of ['add-more', 'first-photo']) element(id).addEventListener('click', () => { view('camera'); void startCamera(); });
 for (const id of ['backup-open', 'backup-inline']) element(id).addEventListener('click', openBackup);
+async function renderAccount(state: SyncState) {
+  element('account-email').hidden = !state.account;
+  element('account-email').textContent = state.account?.email || '';
+  element('account-connected').hidden = !state.account;
+  element('google-signin').hidden = Boolean(state.account) && !state.reconnectRequired;
+  element('sync-message').textContent = state.message;
+  element('storage-note').textContent = state.account ? 'Fotos salvas no aparelho; acompanhe o envio na sua conta.' : 'Suas fotos ficam neste dispositivo.';
+  element('account-inline').textContent = state.account ? state.message : 'Conecte sua conta para sincronizar.';
+  element<HTMLButtonElement>('sync-now').disabled = state.status === 'syncing' || !state.available || Boolean(state.reconnectRequired);
+  const guest = state.account ? await listBoxes('') : [];
+  element('claim-section').hidden = guest.length === 0 || !state.account;
+  element('claim-text').textContent = `${guest.length} ${guest.length === 1 ? 'ficha deste aparelho ainda não pertence' : 'fichas deste aparelho ainda não pertencem'} à sua conta. Envie para acessar nos outros aparelhos.`;
+  controls();
+}
+function openAccount() {
+  element('account-action-message').textContent = '';
+  accountDialog.showModal();
+  void renderAccount(getSyncState());
+}
+for (const id of ['account-open', 'account-inline']) element(id).addEventListener('click', openAccount);
+element('google-signin').addEventListener('click', async () => {
+  accountBusy = true; controls();
+  element('account-action-message').textContent = 'Abrindo o Google…';
+  try { await signInGoogle(); }
+  catch { element('account-action-message').textContent = 'Não foi possível abrir o Google. Confira a conexão e tente novamente.'; }
+  finally { accountBusy = false; controls(); }
+});
+element('sync-now').addEventListener('click', () => void kickSync());
+element('claim-guest').addEventListener('click', async () => {
+  const account = getSyncState().account;
+  if (!account) return;
+  accountBusy = true; controls();
+  try {
+    const total = await claimGuestRecords(account.id);
+    element('account-action-message').textContent = `${total} ${total === 1 ? 'ficha vinculada' : 'fichas vinculadas'} à sua conta. Enviando as fotos…`;
+    await refresh();
+    channel?.postMessage('updated');
+    await kickSync();
+  } catch { element('account-action-message').textContent = 'Não foi possível vincular as fichas. Elas continuam salvas neste aparelho.'; }
+  finally { accountBusy = false; await renderAccount(getSyncState()); }
+});
+element('signout').addEventListener('click', async () => {
+  accountBusy = true; controls();
+  try {
+    await signOut();
+    await refresh();
+    detailDialog.close();
+    backupDialog.close();
+    element('account-action-message').textContent = 'Você saiu. As cópias da conta foram preservadas.';
+  } catch { element('account-action-message').textContent = 'Conecte-se à internet para sair da conta com segurança.'; }
+  finally { accountBusy = false; controls(); }
+});
+onSyncChange((state, changed) => {
+  void renderAccount(state);
+  if (changed && databaseReady) void refresh().catch(() => message('Não foi possível atualizar a lista. Reabra o aplicativo.', 'error'));
+});
 element('export').addEventListener('click', () => void exportBackup());
 element('import').addEventListener('click', () => backupInput.click());
 backupInput.addEventListener('change', () => { const file = backupInput.files?.[0]; if (file) void importBackup(file); });
@@ -389,7 +467,12 @@ async function setupOffline() {
 }
 async function init() {
   controls();
-  try { await refresh(); databaseReady = true; controls(); }
+  try {
+    await initSync();
+    await refresh(); databaseReady = true; controls();
+    await renderAccount(getSyncState());
+    if (getSyncState().account && (await listBoxes('')).length) openAccount();
+  }
   catch { element('fatal').hidden = false; element('fatal').textContent = 'O navegador não permitiu salvar fichas neste dispositivo. Use uma janela normal e verifique o armazenamento antes de fotografar.'; }
   void setupOffline();
 }

@@ -1,0 +1,119 @@
+import { getMeta, getOwner, listBoxes, setMeta, setOwner, type BoxRecord } from './store.js';
+import { synchronize, type CloudBox, type CloudPage, type SyncTransport } from './sync-core.js';
+
+export interface Account { id: string; email: string; name: string }
+export interface SyncState {
+  account: Account | null; available: boolean; status: 'local' | 'syncing' | 'synced' | 'offline' | 'error' | 'unavailable';
+  pending: number; message: string;
+  reconnectRequired?: boolean;
+}
+let state: SyncState = { account: null, available: false, status: 'local', pending: 0, message: 'Entre para ver suas fichas em outros aparelhos.' };
+let running: Promise<void> | undefined;
+let queued = false;
+const subscribers = new Set<(state: SyncState, recordsChanged: boolean) => void>();
+const sessionChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('caixa-session') : undefined;
+export const getSyncState = () => state;
+export function onSyncChange(listener: (state: SyncState, recordsChanged: boolean) => void) {
+  subscribers.add(listener);
+  return () => subscribers.delete(listener);
+}
+function emit(recordsChanged = false) { for (const listener of subscribers) listener(state, recordsChanged); }
+class AccountChanged extends Error {}
+async function api(path: string, init: RequestInit = {}, ownerId?: string, timeout = 30_000): Promise<Response> {
+  if (ownerId && getOwner() !== ownerId) throw new AccountChanged('A conta mudou.');
+  const headers = new Headers(init.headers);
+  if (ownerId) headers.set('X-Client-Id', ownerId);
+  const response = await fetch(`/api/${path}`, { ...init, headers, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(timeout) });
+  if (ownerId && [401, 409].includes(response.status)) throw new AccountChanged('Entre novamente para continuar.');
+  if (!response.ok) throw new Error('A conexão com a conta não está disponível.');
+  return response;
+}
+const transport = (ownerId: string): SyncTransport => ({
+  async upload(record: BoxRecord) {
+    const response = await api(`boxes/${record.id}`, { method: 'PUT', headers: { 'Content-Type': 'image/jpeg', 'X-Box-Created-At': record.createdAt, 'X-Box-Number': String(record.number) }, body: record.photo }, ownerId);
+    return await response.json() as CloudBox;
+  },
+  async list(cursor: string) { return await (await api(`boxes?after=${encodeURIComponent(cursor)}`, {}, ownerId)).json() as CloudPage; },
+  async photo(id: string) { return (await api(`boxes/${id}/photo`, {}, ownerId)).blob(); },
+});
+async function readSession(): Promise<Account | null> {
+  const response = await api('auth/get-session', {}, undefined, 3000);
+  const session: unknown = await response.json();
+  if (session === null) return null;
+  if (!session || typeof session !== 'object' || !('user' in session) || typeof session.user !== 'object' || !session.user) throw new Error('Sessão inválida.');
+  const user = session.user as Record<string, unknown>;
+  if (typeof user.id !== 'string' || typeof user.email !== 'string' || typeof user.name !== 'string') throw new Error('Conta inválida.');
+  return { id: user.id, email: user.email, name: user.name };
+}
+export async function initSync() {
+  try {
+    if (!navigator.onLine) throw new Error('Sem conexão.');
+    const config = await (await api('config', {}, undefined, 2000)).json() as { syncAvailable?: boolean };
+    if (!config.syncAvailable) throw new Error('Sincronização em preparação.');
+    const account = await readSession();
+    state = { ...state, account, available: true, status: account ? 'syncing' : 'local', message: account ? 'Conectando suas fichas…' : 'Entre para ver suas fichas em outros aparelhos.' };
+    await setMeta('lastAccount', account);
+    setOwner(account?.id || '');
+  } catch {
+    const cached = await getMeta<Account>('lastAccount');
+    setOwner(cached?.id || '');
+    state = { ...state, account: cached || null, available: Boolean(cached), status: cached ? 'offline' : 'unavailable', message: cached ? 'Sem conexão. Suas novas fotos serão enviadas ao reconectar.' : 'A conexão com a conta ainda não foi ativada.' };
+  }
+  emit();
+  void kickSync();
+}
+export async function kickSync(): Promise<void> {
+  if (!state.account || !state.available || state.reconnectRequired) { emit(); return; }
+  if (running) { queued = true; return running; }
+  const account = state.account;
+  running = (async () => {
+    do {
+      queued = false;
+      if (getOwner() !== account.id || document.hidden) return;
+      state = { ...state, pending: (await listBoxes(account.id)).filter(record => !record.syncedAt).length };
+      if (!navigator.onLine) { state = { ...state, status: 'offline', message: 'Sem conexão. As fotos estão salvas neste aparelho.' }; emit(); return; }
+      state = { ...state, status: 'syncing', message: 'Sincronizando suas fichas…' }; emit();
+      try {
+        await synchronize(account.id, transport(account.id), () => emit(true));
+        const pending = (await listBoxes(account.id)).filter(record => !record.syncedAt).length;
+        state = { ...state, status: pending ? 'syncing' : 'synced', pending, message: pending ? 'Enviando novas fotos…' : 'Suas fichas estão sincronizadas.' };
+        queued ||= pending > 0;
+        emit(true);
+      } catch (error) {
+        state = { ...state, status: 'error', message: error instanceof AccountChanged ? 'Sua sessão mudou. Entre novamente na conta.' : 'Envio pendente. Suas fotos continuam salvas no aparelho.' };
+        emit();
+        if (error instanceof AccountChanged) {
+          // Stop here. Never continue sending a cached user's photos with
+          // another user's browser session, even across open tabs.
+          state = { ...state, reconnectRequired: true };
+          emit();
+        }
+        queued = false;
+      }
+    } while (queued);
+  })().catch(() => { state = { ...state, status: 'error', message: 'Não foi possível sincronizar agora. As fichas locais foram mantidas.' }; emit(); }).finally(() => { running = undefined; });
+  return running;
+}
+export async function signInGoogle() {
+  const response = await api('auth/sign-in/social', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider: 'google', callbackURL: window.location.origin + '/' }) });
+  const result = await response.json() as { url?: string };
+  if (!result.url || new URL(result.url).origin !== 'https://accounts.google.com') throw new Error('Não foi possível iniciar o acesso com Google.');
+  window.location.assign(result.url);
+}
+export async function signOut() {
+  await running;
+  await api('auth/sign-out', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  await setMeta('lastAccount', null);
+  setOwner('');
+  state = { ...state, account: null, status: 'local', pending: 0, message: 'Você saiu da conta. As fichas dela não aparecem neste acesso.' };
+  sessionChannel?.postMessage('changed');
+  emit(true);
+}
+sessionChannel?.addEventListener('message', () => {
+  state = { ...state, reconnectRequired: true, status: 'error', message: 'A sessão mudou em outra aba. Conecte sua conta novamente.' };
+  emit();
+});
+window.addEventListener('online', () => void kickSync());
+window.addEventListener('focus', () => void kickSync());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void kickSync(); });
+window.setInterval(() => { if (!document.hidden) void kickSync(); }, 20_000);
