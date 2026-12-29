@@ -20,11 +20,20 @@ const idSchema = z.string().uuid();
 const captureDate = z.string().datetime({ offset: true });
 const preferredNumber = z.coerce.number().int().positive().max(1_000_000_000).optional();
 const cursorSchema = z.string().regex(/^\d{1,18}$/);
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional();
 const updateBoxSchema = z.object({
   number: z.number().int().positive().max(1_000_000_000).optional(),
   userNote: z.string().max(500).nullable().optional(),
   speciesId: z.string().regex(/^[a-z0-9-]{2,64}$/).nullable().optional(),
   zoneId: z.string().regex(/^[a-z0-9-]{2,32}$/).nullable().optional(),
+  boxOrigin: z.string().max(120).nullable().optional(),
+  boxCreatedDate: isoDate,
+  divisionDate: isoDate,
+  attackDate: isoDate,
+  attackType: z.string().max(120).nullable().optional(),
+  honeyHarvestDate: isoDate,
+  honeyQuantity: z.string().max(80).nullable().optional(),
+  moduleCount: z.number().int().min(1).max(50).nullable().optional(),
 }).strict();
 export function createApp(options: AppOptions) {
   const app = express();
@@ -87,9 +96,22 @@ export function createApp(options: AppOptions) {
     const id = idSchema.safeParse(request.params.id);
     const body = updateBoxSchema.safeParse(request.body);
     if (!id.success || !body.success) { response.status(400).json({ error: 'Dados de atualização inválidos.' }); return; }
-    const userNote = body.data.userNote === undefined ? undefined : body.data.userNote === null ? null : body.data.userNote.trim() || null;
+    const trimOpt = (v: string | null | undefined) => v === undefined ? undefined : v === null ? null : v.trim() || null;
     try {
-      const updated = await options.boxes.update(response.locals.clientId, id.data, { number: body.data.number, userNote, speciesId: body.data.speciesId, zoneId: body.data.zoneId });
+      const updated = await options.boxes.update(response.locals.clientId, id.data, {
+        number: body.data.number,
+        userNote: trimOpt(body.data.userNote),
+        speciesId: body.data.speciesId,
+        zoneId: body.data.zoneId,
+        boxOrigin: trimOpt(body.data.boxOrigin),
+        boxCreatedDate: body.data.boxCreatedDate,
+        divisionDate: body.data.divisionDate,
+        attackDate: body.data.attackDate,
+        attackType: trimOpt(body.data.attackType),
+        honeyHarvestDate: body.data.honeyHarvestDate,
+        honeyQuantity: trimOpt(body.data.honeyQuantity),
+        moduleCount: body.data.moduleCount,
+      });
       if (!updated) { response.status(404).json({ error: 'Ficha não encontrada.' }); return; }
       response.json(updated);
     } catch (error) {

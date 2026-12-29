@@ -56,7 +56,10 @@ export async function synchronize(ownerId: string, transport: SyncTransport, cha
     if (!current || current.syncedAt) continue;
     let receipt = await transport.upload(current);
     if (!isCloudBox(receipt) || receipt.id !== entry.id) throw new Error('Resposta de sincronização inválida.');
-    if ((current.userNote || current.speciesId || current.zoneId) && transport.update && (receipt.userNote !== current.userNote || receipt.speciesId !== current.speciesId || receipt.zoneId !== current.zoneId)) {
+    if (
+      (current.userNote || current.speciesId || current.zoneId || current.boxOrigin || current.boxCreatedDate || current.divisionDate || current.attackDate || current.attackType || current.honeyHarvestDate || current.honeyQuantity || current.moduleCount != null)
+      && transport.update
+    ) {
       receipt = await transport.update(current);
       if (!isCloudBox(receipt) || receipt.id !== entry.id) throw new Error('Resposta de sincronização inválida.');
     }

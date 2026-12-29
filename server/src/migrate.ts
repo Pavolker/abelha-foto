@@ -38,6 +38,14 @@ export async function migrate(pool: Pool, auth: Auth) {
       ALTER TABLE boxes ADD COLUMN IF NOT EXISTS user_note text;
       ALTER TABLE boxes ADD COLUMN IF NOT EXISTS species_id text;
       ALTER TABLE boxes ADD COLUMN IF NOT EXISTS zone_id text;
+      ALTER TABLE boxes ADD COLUMN IF NOT EXISTS box_origin text;
+      ALTER TABLE boxes ADD COLUMN IF NOT EXISTS box_created_date text;
+      ALTER TABLE boxes ADD COLUMN IF NOT EXISTS division_date text;
+      ALTER TABLE boxes ADD COLUMN IF NOT EXISTS attack_date text;
+      ALTER TABLE boxes ADD COLUMN IF NOT EXISTS attack_type text;
+      ALTER TABLE boxes ADD COLUMN IF NOT EXISTS honey_harvest_date text;
+      ALTER TABLE boxes ADD COLUMN IF NOT EXISTS honey_quantity text;
+      ALTER TABLE boxes ADD COLUMN IF NOT EXISTS module_count integer;
       ALTER TABLE boxes ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
       CREATE INDEX IF NOT EXISTS boxes_analysis_queue ON boxes(analysis_available_at) WHERE analysis_status IN ('queued','processing') AND deleted_at IS NULL;
       CREATE TABLE IF NOT EXISTS analysis_usage (

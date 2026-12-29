@@ -327,9 +327,17 @@ function openDetail(record: BoxRecord) {
   element('detail-date').textContent = `Cadastrada em ${dateFormat.format(new Date(record.createdAt))}, às ${timeFormat.format(new Date(record.createdAt))}.`;
   element('detail-storage').textContent = record.syncedAt ? 'Neste aparelho e na sua conta' : 'Salva neste aparelho';
   element<HTMLInputElement>('edit-number').value = String(record.number);
+  element<HTMLInputElement>('edit-module-count').value = record.moduleCount != null ? String(record.moduleCount) : '';
   element<HTMLSelectElement>('edit-zone').value = record.zoneId || '';
   element<HTMLSelectElement>('edit-species').value = record.speciesId || '';
   element('open-box-species').hidden = !findSpecies(record.speciesId);
+  element<HTMLInputElement>('edit-origin').value = record.boxOrigin || '';
+  element<HTMLInputElement>('edit-box-created-date').value = record.boxCreatedDate || '';
+  element<HTMLInputElement>('edit-division-date').value = record.divisionDate || '';
+  element<HTMLInputElement>('edit-attack-date').value = record.attackDate || '';
+  element<HTMLInputElement>('edit-attack-type').value = record.attackType || '';
+  element<HTMLInputElement>('edit-honey-date').value = record.honeyHarvestDate || '';
+  element<HTMLInputElement>('edit-honey-quantity').value = record.honeyQuantity || '';
   element<HTMLTextAreaElement>('edit-note').value = record.userNote || '';
   element('edit-status').textContent = '';
   element('delete-open').hidden = false;
@@ -534,7 +542,16 @@ async function importBackup(file: File) {
       const userNote = typeof raw.userNote === 'string' && raw.userNote.trim() ? raw.userNote.trim().slice(0, 500) : undefined;
       const speciesId = typeof raw.speciesId === 'string' && findSpecies(raw.speciesId) ? raw.speciesId : undefined;
       const zoneId = typeof raw.zoneId === 'string' && findZone(raw.zoneId) ? raw.zoneId : undefined;
-      restored.push({ id: raw.id, createdAt: new Date(raw.createdAt).toISOString(), preferredNumber, userNote, speciesId, zoneId, ...photo, analysis: isAnalysisResult(raw.analysis) ? raw.analysis : undefined });
+      const optStr = (v: unknown, max: number) => typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined;
+      const optDate = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined;
+      const moduleCount = typeof raw.moduleCount === 'number' && Number.isSafeInteger(raw.moduleCount) && raw.moduleCount >= 1 && raw.moduleCount <= 50 ? raw.moduleCount : undefined;
+      restored.push({
+        id: raw.id, createdAt: new Date(raw.createdAt).toISOString(), preferredNumber, userNote, speciesId, zoneId,
+        boxOrigin: optStr(raw.boxOrigin, 120), boxCreatedDate: optDate(raw.boxCreatedDate),
+        divisionDate: optDate(raw.divisionDate), attackDate: optDate(raw.attackDate), attackType: optStr(raw.attackType, 120),
+        honeyHarvestDate: optDate(raw.honeyHarvestDate), honeyQuantity: optStr(raw.honeyQuantity, 80), moduleCount,
+        ...photo, analysis: isAnalysisResult(raw.analysis) ? raw.analysis : undefined,
+      });
       known.add(raw.id);
     }
     const saved = await addRecords(restored);
@@ -650,13 +667,26 @@ element('save-edit').addEventListener('click', async () => {
   const saveButton = element<HTMLButtonElement>('save-edit');
   const status = element('edit-status');
   const rawNumber = Number(element<HTMLInputElement>('edit-number').value);
+  const rawModules = element<HTMLInputElement>('edit-module-count').value.trim();
+  const moduleCount = rawModules ? Number(rawModules) : null;
   const note = element<HTMLTextAreaElement>('edit-note').value;
   const zoneId = element<HTMLSelectElement>('edit-zone').value || null;
   const speciesId = element<HTMLSelectElement>('edit-species').value || null;
+  const boxOrigin = element<HTMLInputElement>('edit-origin').value;
+  const boxCreatedDate = element<HTMLInputElement>('edit-box-created-date').value || null;
+  const divisionDate = element<HTMLInputElement>('edit-division-date').value || null;
+  const attackDate = element<HTMLInputElement>('edit-attack-date').value || null;
+  const attackType = element<HTMLInputElement>('edit-attack-type').value;
+  const honeyHarvestDate = element<HTMLInputElement>('edit-honey-date').value || null;
+  const honeyQuantity = element<HTMLInputElement>('edit-honey-quantity').value;
   saveButton.disabled = true;
   status.textContent = 'Salvando…';
   try {
-    const updated = await updateRecord(detailId, { number: rawNumber, userNote: note, zoneId, speciesId });
+    const updated = await updateRecord(detailId, {
+      number: rawNumber, userNote: note, zoneId, speciesId,
+      boxOrigin, boxCreatedDate, divisionDate, attackDate, attackType,
+      honeyHarvestDate, honeyQuantity, moduleCount,
+    });
     await refresh();
     element('detail-title').textContent = name(updated.number);
     status.textContent = 'Alterações salvas.';

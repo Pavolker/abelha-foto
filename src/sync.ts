@@ -49,7 +49,24 @@ const transport = (ownerId: string): SyncTransport => ({
     return await response.json() as CloudBox;
   },
   async update(record: BoxRecord) {
-    const response = await api(`boxes/${record.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ number: record.number, userNote: record.userNote ?? null, speciesId: record.speciesId ?? null, zoneId: record.zoneId ?? null }) }, ownerId);
+    const response = await api(`boxes/${record.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        number: record.number,
+        userNote: record.userNote ?? null,
+        speciesId: record.speciesId ?? null,
+        zoneId: record.zoneId ?? null,
+        boxOrigin: record.boxOrigin ?? null,
+        boxCreatedDate: record.boxCreatedDate ?? null,
+        divisionDate: record.divisionDate ?? null,
+        attackDate: record.attackDate ?? null,
+        attackType: record.attackType ?? null,
+        honeyHarvestDate: record.honeyHarvestDate ?? null,
+        honeyQuantity: record.honeyQuantity ?? null,
+        moduleCount: record.moduleCount ?? null,
+      }),
+    }, ownerId);
     return await response.json() as CloudBox;
   },
   async remove(id: string) {

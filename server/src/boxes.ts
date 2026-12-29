@@ -8,19 +8,31 @@ export class NumberConflictError extends Error {
 export interface CloudBox {
   id: string; number: number; createdAt: string; width: number; height: number;
   bytes: number; version: string; syncedAt: string;
-  userNote?: string | null; speciesId?: string | null; zoneId?: string | null; deletedAt?: string | null;
+  userNote?: string | null; speciesId?: string | null; zoneId?: string | null;
+  boxOrigin?: string | null; boxCreatedDate?: string | null; divisionDate?: string | null;
+  attackDate?: string | null; attackType?: string | null;
+  honeyHarvestDate?: string | null; honeyQuantity?: string | null; moduleCount?: number | null;
+  deletedAt?: string | null;
   analysisStatus: AnalysisStatus; analysis: AnalysisResult | null; analysisError: AnalysisErrorCode | null;
 }
 interface Row {
   id: string; number: number; captured_at: Date; width: number; height: number;
   bytes: number; version: string; synced_at: Date; object_key: string;
-  user_note: string | null; species_id: string | null; zone_id: string | null; deleted_at: Date | null;
+  user_note: string | null; species_id: string | null; zone_id: string | null;
+  box_origin: string | null; box_created_date: string | null; division_date: string | null;
+  attack_date: string | null; attack_type: string | null;
+  honey_harvest_date: string | null; honey_quantity: string | null; module_count: number | null;
+  deleted_at: Date | null;
   analysis_status: AnalysisStatus; analysis_result: AnalysisResult | null; analysis_error: AnalysisErrorCode | null;
 }
 const serialize = (row: Row): CloudBox => ({
   id: row.id, number: row.number, createdAt: row.captured_at.toISOString(), width: row.width, height: row.height,
   bytes: row.bytes, version: row.version, syncedAt: row.synced_at.toISOString(),
-  userNote: row.user_note, speciesId: row.species_id, zoneId: row.zone_id, deletedAt: row.deleted_at ? row.deleted_at.toISOString() : null,
+  userNote: row.user_note, speciesId: row.species_id, zoneId: row.zone_id,
+  boxOrigin: row.box_origin, boxCreatedDate: row.box_created_date, divisionDate: row.division_date,
+  attackDate: row.attack_date, attackType: row.attack_type,
+  honeyHarvestDate: row.honey_harvest_date, honeyQuantity: row.honey_quantity, moduleCount: row.module_count,
+  deletedAt: row.deleted_at ? row.deleted_at.toISOString() : null,
   analysisStatus: row.analysis_status,
   analysis: row.analysis_result ? normalizeAnalysisResult(structuredClone(row.analysis_result)) : null,
   analysisError: row.analysis_error,
@@ -69,24 +81,46 @@ export class BoxRepository {
     if (!result.rows[0]) return null;
     return this.photos.get(result.rows[0].object_key);
   }
-  async update(clientId: string, id: string, input: { number?: number; userNote?: string | null; speciesId?: string | null; zoneId?: string | null }): Promise<CloudBox | null> {
+  async update(clientId: string, id: string, input: {
+    number?: number; userNote?: string | null; speciesId?: string | null; zoneId?: string | null;
+    boxOrigin?: string | null; boxCreatedDate?: string | null; divisionDate?: string | null;
+    attackDate?: string | null; attackType?: string | null;
+    honeyHarvestDate?: string | null; honeyQuantity?: string | null; moduleCount?: number | null;
+  }): Promise<CloudBox | null> {
     const tx = await this.pool.connect();
     try {
       await tx.query('BEGIN');
       await tx.query('SELECT id FROM clients WHERE id=$1 FOR UPDATE', [clientId]);
       const current = await tx.query<Row>('SELECT * FROM boxes WHERE client_id=$1 AND id=$2 AND deleted_at IS NULL', [clientId, id]);
       if (!current.rows[0]) { await tx.query('COMMIT'); return null; }
-      const nextNumber = input.number ?? current.rows[0].number;
-      if (nextNumber !== current.rows[0].number) {
+      const row = current.rows[0];
+      const nextNumber = input.number ?? row.number;
+      if (nextNumber !== row.number) {
         const occupied = await tx.query('SELECT 1 FROM boxes WHERE client_id=$1 AND number=$2 AND id<>$3', [clientId, nextNumber, id]);
         if (occupied.rowCount) throw new NumberConflictError();
         await tx.query('UPDATE clients SET next_number=GREATEST(next_number,$2) WHERE id=$1', [clientId, nextNumber + 1]);
       }
-      const nextNote = input.userNote === undefined ? current.rows[0].user_note : input.userNote;
-      const nextSpecies = input.speciesId === undefined ? current.rows[0].species_id : input.speciesId;
-      const nextZone = input.zoneId === undefined ? current.rows[0].zone_id : input.zoneId;
-      const updated = await tx.query<Row>(`UPDATE boxes SET number=$3,user_note=$4,species_id=$5,zone_id=$6,version=nextval(pg_get_serial_sequence('boxes','version')),synced_at=now()
-        WHERE client_id=$1 AND id=$2 RETURNING *`, [clientId, id, nextNumber, nextNote, nextSpecies, nextZone]);
+      const pick = <T>(incoming: T | undefined, existing: T) => incoming === undefined ? existing : incoming;
+      const updated = await tx.query<Row>(
+        `UPDATE boxes SET number=$3,user_note=$4,species_id=$5,zone_id=$6,box_origin=$7,box_created_date=$8,
+          division_date=$9,attack_date=$10,attack_type=$11,honey_harvest_date=$12,honey_quantity=$13,module_count=$14,
+          version=nextval(pg_get_serial_sequence('boxes','version')),synced_at=now()
+        WHERE client_id=$1 AND id=$2 RETURNING *`,
+        [
+          clientId, id, nextNumber,
+          pick(input.userNote, row.user_note),
+          pick(input.speciesId, row.species_id),
+          pick(input.zoneId, row.zone_id),
+          pick(input.boxOrigin, row.box_origin),
+          pick(input.boxCreatedDate, row.box_created_date),
+          pick(input.divisionDate, row.division_date),
+          pick(input.attackDate, row.attack_date),
+          pick(input.attackType, row.attack_type),
+          pick(input.honeyHarvestDate, row.honey_harvest_date),
+          pick(input.honeyQuantity, row.honey_quantity),
+          pick(input.moduleCount, row.module_count),
+        ],
+      );
       await tx.query('COMMIT');
       return serialize(updated.rows[0]);
     } catch (error) {

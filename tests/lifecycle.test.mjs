@@ -26,11 +26,18 @@ test('Edição local de número/anotação e exclusão sincronizam sem duplicar 
   assert.equal(findSpecies('tetragonisca-angustula')?.commonName, 'Jataí');
   assert.equal(TERRITORY_ZONES.length, 5);
   assert.equal(findZone('zona-5')?.name, 'Zona 5');
-  const updated = await updateRecord(secondId, { number: 10, userNote: 'Jataí canto norte', speciesId: 'tetragonisca-angustula', zoneId: 'zona-5' }, owner);
+  const updated = await updateRecord(secondId, {
+    number: 10, userNote: 'Jataí canto norte', speciesId: 'tetragonisca-angustula', zoneId: 'zona-5',
+    boxOrigin: 'Divisão', boxCreatedDate: '2026-01-15', divisionDate: '2026-06-10',
+    attackDate: '2026-08-01', attackType: 'Forídeos',
+    honeyHarvestDate: '2026-11-20', honeyQuantity: '450 ml', moduleCount: 3,
+  }, owner);
   assert.equal(updated.number, 10);
   assert.equal(updated.userNote, 'Jataí canto norte');
   assert.equal(updated.speciesId, 'tetragonisca-angustula');
   assert.equal(updated.zoneId, 'zona-5');
+  assert.equal(updated.boxOrigin, 'Divisão');
+  assert.equal(updated.moduleCount, 3);
 
   // Exclui ficha ainda não sincronizada: não entra em pendingDeletes
   await deleteRecord(firstId, owner);
@@ -53,7 +60,14 @@ test('Edição local de número/anotação e exclusão sincronizam sem duplicar 
     },
     async update(record) {
       const current = cloud.get(record.id);
-      const saved = { ...current, number: record.number, userNote: record.userNote ?? null, speciesId: record.speciesId ?? null, zoneId: record.zoneId ?? null, version: String(version++), syncedAt: new Date().toISOString() };
+      const saved = {
+        ...current,
+        number: record.number, userNote: record.userNote ?? null, speciesId: record.speciesId ?? null, zoneId: record.zoneId ?? null,
+        boxOrigin: record.boxOrigin ?? null, boxCreatedDate: record.boxCreatedDate ?? null, divisionDate: record.divisionDate ?? null,
+        attackDate: record.attackDate ?? null, attackType: record.attackType ?? null,
+        honeyHarvestDate: record.honeyHarvestDate ?? null, honeyQuantity: record.honeyQuantity ?? null, moduleCount: record.moduleCount ?? null,
+        version: String(version++), syncedAt: new Date().toISOString(),
+      };
       cloud.set(record.id, saved);
       return saved;
     },
@@ -74,6 +88,9 @@ test('Edição local de número/anotação e exclusão sincronizam sem duplicar 
   assert.equal(synced?.userNote, 'Jataí canto norte');
   assert.equal(synced?.speciesId, 'tetragonisca-angustula');
   assert.equal(synced?.zoneId, 'zona-5');
+  assert.equal(synced?.boxOrigin, 'Divisão');
+  assert.equal(synced?.honeyQuantity, '450 ml');
+  assert.equal(synced?.moduleCount, 3);
   assert.ok(synced?.syncedAt);
 
   // Edita após sincronização e envia PATCH na próxima sincronização
