@@ -23,7 +23,7 @@ let wantsCamera = false;
 let opening = false;
 let busy = false;
 let databaseReady = false;
-let currentView: 'camera' | 'gallery' = 'camera';
+let currentView: 'camera' | 'gallery' = 'gallery';
 let pending: NewRecord | undefined;
 let pendingOwner = '';
 let accountBusy = false;
@@ -106,7 +106,14 @@ function render() {
     const analysisBadge = document.createElement('span');
     analysisBadge.className = 'analysis-badge';
     analysisBadge.textContent = record.analysisStatus === 'completed' ? 'Ficha preenchida por foto' : record.analysisStatus === 'processing' ? 'Analisando foto…' : record.analysisStatus === 'failed' ? 'Análise pendente' : 'Dados visuais pendentes';
-    text.append(title, date, analysisBadge);
+    text.append(title, date);
+    if (record.userNote) {
+      const note = document.createElement('span');
+      note.className = 'card-note';
+      note.textContent = record.userNote;
+      text.append(note);
+    }
+    text.append(analysisBadge);
     info.append(text, icon('arrow'));
     button.append(img, info);
     button.addEventListener('click', () => openDetail(record));

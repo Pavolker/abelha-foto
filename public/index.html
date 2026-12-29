@@ -24,9 +24,9 @@
 </header>
 <main>
   <div class="topline"><span class="eyebrow">MENOS CADASTRO. MAIS CAMPO.</span><span class="prototype">PROTÓTIPO 02</span></div>
-  <div class="page-heading"><div><h1>Uma foto. Uma ficha.</h1><p>Fotografe a caixa e siga para a próxima.</p></div><nav aria-label="Área do aplicativo"><button id="tab-camera" class="tab active" aria-pressed="true"><svg><use href="#camera"/></svg>Fotografar</button><button id="tab-gallery" class="tab" aria-pressed="false"><svg><use href="#grid"/></svg>Minhas caixas <span id="total">0</span></button></nav></div>
+  <div class="page-heading"><div><h1>Seu meliponário, em fotos.</h1><p>Toque na foto de uma caixa para abrir a ficha.</p></div><nav aria-label="Área do aplicativo"><button id="tab-gallery" class="tab active" aria-pressed="true"><svg><use href="#grid"/></svg>Minhas caixas <span id="total">0</span></button><button id="tab-camera" class="tab" aria-pressed="false"><svg><use href="#camera"/></svg>Fotografar</button></nav></div>
   <div id="fatal" class="notice error" role="alert" hidden></div>
-  <section id="capture-view" aria-label="Cadastro por foto">
+  <section id="capture-view" aria-label="Cadastro por foto" hidden>
     <div class="capture-layout">
       <div class="camera-card">
         <div class="camera-frame" id="camera-frame">
@@ -48,8 +48,8 @@
       </aside>
     </div>
   </section>
-  <section id="gallery-view" aria-label="Minhas caixas" hidden>
-    <div class="gallery-heading"><div><h2>Seu meliponário, em fotos.</h2><p id="gallery-summary">Nenhuma caixa cadastrada ainda.</p></div><button id="add-more" class="button green"><svg><use href="#camera"/></svg>Fotografar caixas</button></div>
+  <section id="gallery-view" aria-label="Minhas caixas">
+    <div class="gallery-heading"><div><p id="gallery-summary">Nenhuma caixa cadastrada ainda.</p></div><button id="add-more" class="button green"><svg><use href="#camera"/></svg>Fotografar caixas</button></div>
     <div id="gallery" class="gallery"></div>
     <div id="gallery-empty" class="gallery-empty"><svg><use href="#box"/></svg><h3>A primeira caixa começa com uma foto.</h3><p>Fotografe suas caixas para encontrá-las aqui.</p><button id="first-photo" class="button green">Cadastrar a primeira caixa<svg><use href="#arrow"/></svg></button></div>
   </section>
