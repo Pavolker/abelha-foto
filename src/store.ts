@@ -2,11 +2,11 @@ import type { AnalysisResult, AnalysisStatus } from './analysis.js';
 export interface BoxRecord {
   id: string; number: number; createdAt: string; photo: Blob; width: number; height: number;
   ownerId: string; syncedAt?: string;
-  userNote?: string | null; dirty?: boolean;
+  userNote?: string | null; speciesId?: string | null; dirty?: boolean;
   analysisStatus?: AnalysisStatus; analysis?: AnalysisResult | null; analysisError?: string | null;
 }
 export type NewRecord = Omit<BoxRecord, 'number' | 'ownerId' | 'syncedAt'> & { preferredNumber?: number };
-export type SyncedRecord = Pick<BoxRecord, 'id' | 'number' | 'createdAt' | 'width' | 'height' | 'userNote' | 'analysisStatus' | 'analysis' | 'analysisError'> & { syncedAt: string; deletedAt?: string | null };
+export type SyncedRecord = Pick<BoxRecord, 'id' | 'number' | 'createdAt' | 'width' | 'height' | 'userNote' | 'speciesId' | 'analysisStatus' | 'analysis' | 'analysisError'> & { syncedAt: string; deletedAt?: string | null };
 type StoredRecord = Omit<BoxRecord, 'photo'> & { photo?: Blob; photoBytes?: ArrayBuffer; photoType?: string };
 function fromStored(raw: StoredRecord): BoxRecord {
   const { photoBytes, photoType, photo, ...metadata } = raw;
@@ -116,7 +116,7 @@ export async function addRecords(records: NewRecord[], ownerId = activeOwner): P
         exists.onsuccess = () => {
           if (exists.result !== undefined) { advance(); return; }
           const save = (number: number) => {
-            const entry: BoxRecord = { id: record.id, number, ownerId, photo: record.photo, width: record.width, height: record.height, createdAt: record.createdAt, userNote: record.userNote ?? null, analysis: record.analysis };
+            const entry: BoxRecord = { id: record.id, number, ownerId, photo: record.photo, width: record.width, height: record.height, createdAt: record.createdAt, userNote: record.userNote ?? null, speciesId: record.speciesId ?? null, analysis: record.analysis };
             next = Math.max(next, number + 1);
             const { photo: _photo, ...metadata } = entry;
             boxes.add({ ...metadata, photoBytes: photo.bytes, photoType: photo.type }); saved.push(entry); advance();
@@ -164,6 +164,7 @@ export async function mergeSynced(record: SyncedRecord, photo: Blob | undefined,
           const keepLocalEdits = Boolean(local?.dirty);
           boxes.put({ id: record.id, ownerId, number: keepLocalEdits ? local!.number : record.number, createdAt: record.createdAt, width: record.width, height: record.height, syncedAt: record.syncedAt,
             userNote: keepLocalEdits ? local?.userNote ?? null : record.userNote ?? null,
+            speciesId: keepLocalEdits ? local?.speciesId ?? null : record.speciesId ?? null,
             dirty: keepLocalEdits ? true : undefined,
             ...(bytes?.byteLength ? { photoBytes: bytes, photoType: source?.type || local?.photoType || 'image/jpeg' } : { photo: local?.photo }),
             analysisStatus: record.analysisStatus, analysis: record.analysis === undefined ? local?.analysis : record.analysis, analysisError: record.analysisError });
@@ -194,7 +195,7 @@ export async function replacePhoto(id: string, photo: Blob, ownerId: string): Pr
     tx.onabort = tx.onerror = () => reject(tx.error || new Error('Ficha não encontrada na conta.'));
   });
 }
-export async function updateRecord(id: string, patch: { number?: number; userNote?: string | null }, ownerId = activeOwner): Promise<BoxRecord> {
+export async function updateRecord(id: string, patch: { number?: number; userNote?: string | null; speciesId?: string | null }, ownerId = activeOwner): Promise<BoxRecord> {
   if (patch.number !== undefined && (!Number.isSafeInteger(patch.number) || patch.number <= 0 || patch.number > 1_000_000_000)) {
     throw new Error('Informe um número de caixa válido.');
   }
@@ -212,10 +213,12 @@ export async function updateRecord(id: string, patch: { number?: number; userNot
       const nextNumber = patch.number ?? current.number;
       const applyUpdate = () => {
         const nextNote = patch.userNote === undefined ? (current.userNote ?? null) : (patch.userNote?.trim().slice(0, 500) || null);
+        const nextSpecies = patch.speciesId === undefined ? (current.speciesId ?? null) : (patch.speciesId || null);
         updated = {
           ...current,
           number: nextNumber,
           userNote: nextNote,
+          speciesId: nextSpecies,
           dirty: current.syncedAt ? true : current.dirty,
         };
         boxes.put(updated);
@@ -253,7 +256,7 @@ export async function clearDirty(id: string, serverRecord: SyncedRecord, ownerId
     req.onsuccess = () => {
       const current = req.result as StoredRecord | undefined;
       if (!current) return;
-      const next = { ...current, number: serverRecord.number, userNote: serverRecord.userNote ?? null, syncedAt: serverRecord.syncedAt };
+      const next = { ...current, number: serverRecord.number, userNote: serverRecord.userNote ?? null, speciesId: serverRecord.speciesId ?? null, syncedAt: serverRecord.syncedAt };
       delete next.dirty;
       store.put(next);
     };

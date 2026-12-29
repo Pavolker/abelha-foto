@@ -2,6 +2,7 @@ import { addRecords, deleteRecord, listBoxes, claimGuestRecords, getOwner, updat
 import { getSyncState, initSync, kickSync, onSyncChange, signInGoogle, signOut, retryPhotoAnalysis, recoverPhoto, type SyncState } from './sync.js';
 import { analysisLabels, isAnalysisResult, visibleObservation } from './analysis.js';
 import { indicatorLabels, indicatorCaption, visibleIndicator } from './indicators.js';
+import { BEE_SPECIES, findSpecies, type BeeSpecies } from './species.js';
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -14,6 +15,7 @@ const photoInput = element<HTMLInputElement>('photo-input');
 const backupInput = element<HTMLInputElement>('backup-input');
 const frame = element('camera-frame');
 const detailDialog = element<HTMLDialogElement>('detail-dialog');
+const speciesDialog = element<HTMLDialogElement>('species-dialog');
 const backupDialog = element<HTMLDialogElement>('backup-dialog');
 const accountDialog = element<HTMLDialogElement>('account-dialog');
 const channel = 'BroadcastChannel' in window ? new BroadcastChannel('caixa-records') : undefined;
@@ -23,7 +25,7 @@ let wantsCamera = false;
 let opening = false;
 let busy = false;
 let databaseReady = false;
-let currentView: 'camera' | 'gallery' = 'gallery';
+let currentView: 'camera' | 'gallery' | 'species' = 'gallery';
 let pending: NewRecord | undefined;
 let pendingOwner = '';
 let accountBusy = false;
@@ -107,6 +109,13 @@ function render() {
     analysisBadge.className = 'analysis-badge';
     analysisBadge.textContent = record.analysisStatus === 'completed' ? 'Ficha preenchida por foto' : record.analysisStatus === 'processing' ? 'Analisando foto…' : record.analysisStatus === 'failed' ? 'Análise pendente' : 'Dados visuais pendentes';
     text.append(title, date);
+    const species = findSpecies(record.speciesId);
+    if (species) {
+      const sp = document.createElement('span');
+      sp.className = 'card-species';
+      sp.textContent = `${species.commonName} · ${species.scientificName}`;
+      text.append(sp);
+    }
     if (record.userNote) {
       const note = document.createElement('span');
       note.className = 'card-note';
@@ -166,11 +175,12 @@ async function refresh() {
     else detailDialog.close();
   }
 }
-function view(next: 'camera' | 'gallery') {
+function view(next: 'camera' | 'gallery' | 'species') {
   currentView = next;
   element('capture-view').hidden = next !== 'camera';
   element('gallery-view').hidden = next !== 'gallery';
-  for (const key of ['camera', 'gallery'] as const) {
+  element('species-view').hidden = next !== 'species';
+  for (const key of ['camera', 'gallery', 'species'] as const) {
     element(`tab-${key}`).classList.toggle('active', key === next);
     element(`tab-${key}`).setAttribute('aria-pressed', String(key === next));
   }
@@ -301,6 +311,8 @@ function openDetail(record: BoxRecord) {
   element('detail-date').textContent = `Cadastrada em ${dateFormat.format(new Date(record.createdAt))}, às ${timeFormat.format(new Date(record.createdAt))}.`;
   element('detail-storage').textContent = record.syncedAt ? 'Neste aparelho e na sua conta' : 'Salva neste aparelho';
   element<HTMLInputElement>('edit-number').value = String(record.number);
+  element<HTMLSelectElement>('edit-species').value = record.speciesId || '';
+  element('open-box-species').hidden = !findSpecies(record.speciesId);
   element<HTMLTextAreaElement>('edit-note').value = record.userNote || '';
   element('edit-status').textContent = '';
   element('delete-open').hidden = false;
@@ -359,6 +371,59 @@ function renderAnalysis(record: BoxRecord) {
   const retry = element<HTMLButtonElement>('analysis-retry');
   retry.hidden = record.analysisStatus !== 'failed' || !getSyncState().analysisAvailable || !getSyncState().account;
   retry.disabled = analysisBusy || !navigator.onLine;
+}
+function openSpecies(species: BeeSpecies) {
+  const photo = element<HTMLImageElement>('species-photo');
+  photo.src = species.sheetImage;
+  photo.alt = `Ficha catalográfica de ${species.commonName} (${species.scientificName})`;
+  element('species-title').textContent = species.commonName;
+  element('species-scientific').textContent = `${species.scientificName} ${species.author}`;
+  element('species-aliases').textContent = species.aliases.join(', ');
+  element('species-size').textContent = species.approxSizeMm;
+  element('species-flight').textContent = species.flightDistance;
+  element('species-nesting').textContent = species.nestingHabit;
+  element('species-nest').textContent = species.nest;
+  element('species-colony').textContent = species.colony;
+  element('species-aspects').textContent = species.generalAspects;
+  element<HTMLAnchorElement>('species-source').href = species.sourceUrl;
+  speciesDialog.showModal();
+}
+function renderSpeciesCatalog() {
+  element('species-total').textContent = String(BEE_SPECIES.length);
+  const select = element<HTMLSelectElement>('edit-species');
+  for (const species of BEE_SPECIES) {
+    const option = document.createElement('option');
+    option.value = species.id;
+    option.textContent = `${species.commonName} (${species.scientificName})`;
+    select.append(option);
+  }
+  const grid = element('species-grid');
+  grid.replaceChildren();
+  for (const species of BEE_SPECIES) {
+    const button = document.createElement('button');
+    button.className = 'box-card';
+    button.setAttribute('aria-label', `Abrir ficha de ${species.commonName}`);
+    const img = document.createElement('img');
+    img.src = species.sheetImage;
+    img.alt = `Ficha de ${species.commonName} (${species.scientificName})`;
+    img.loading = 'lazy';
+    const info = document.createElement('div');
+    info.className = 'card-info';
+    const text = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = species.commonName;
+    const sci = document.createElement('span');
+    sci.className = 'card-species';
+    sci.textContent = species.scientificName;
+    const meta = document.createElement('span');
+    meta.className = 'analysis-badge';
+    meta.textContent = `~${species.approxSizeMm} · Voo: ${species.flightDistance}`;
+    text.append(title, sci, meta);
+    info.append(text, icon('arrow'));
+    button.append(img, info);
+    button.addEventListener('click', () => openSpecies(species));
+    grid.append(button);
+  }
 }
 function openBackup() {
   element('backup-message').textContent = '';
@@ -424,7 +489,8 @@ async function importBackup(file: File) {
       const photo = await photoFromFile(new Blob([bytes], { type: mime }));
       const preferredNumber = typeof raw.number === 'number' && Number.isSafeInteger(raw.number) && raw.number > 0 && raw.number < 1_000_000_000 ? raw.number : undefined;
       const userNote = typeof raw.userNote === 'string' && raw.userNote.trim() ? raw.userNote.trim().slice(0, 500) : undefined;
-      restored.push({ id: raw.id, createdAt: new Date(raw.createdAt).toISOString(), preferredNumber, userNote, ...photo, analysis: isAnalysisResult(raw.analysis) ? raw.analysis : undefined });
+      const speciesId = typeof raw.speciesId === 'string' && findSpecies(raw.speciesId) ? raw.speciesId : undefined;
+      restored.push({ id: raw.id, createdAt: new Date(raw.createdAt).toISOString(), preferredNumber, userNote, speciesId, ...photo, analysis: isAnalysisResult(raw.analysis) ? raw.analysis : undefined });
       known.add(raw.id);
     }
     const saved = await addRecords(restored);
@@ -458,6 +524,15 @@ element('discard-photo').addEventListener('click', () => {
 });
 element('tab-camera').addEventListener('click', () => view('camera'));
 element('tab-gallery').addEventListener('click', () => view('gallery'));
+element('tab-species').addEventListener('click', () => view('species'));
+element('edit-species').addEventListener('change', () => {
+  const selected = findSpecies(element<HTMLSelectElement>('edit-species').value);
+  element('open-box-species').hidden = !selected;
+});
+element('open-box-species').addEventListener('click', () => {
+  const selected = findSpecies(element<HTMLSelectElement>('edit-species').value);
+  if (selected) openSpecies(selected);
+});
 for (const id of ['add-more', 'first-photo']) element(id).addEventListener('click', () => { view('camera'); void startCamera(); });
 for (const id of ['backup-open', 'backup-inline']) element(id).addEventListener('click', openBackup);
 async function renderAccount(state: SyncState) {
@@ -527,10 +602,11 @@ element('save-edit').addEventListener('click', async () => {
   const status = element('edit-status');
   const rawNumber = Number(element<HTMLInputElement>('edit-number').value);
   const note = element<HTMLTextAreaElement>('edit-note').value;
+  const speciesId = element<HTMLSelectElement>('edit-species').value || null;
   saveButton.disabled = true;
   status.textContent = 'Salvando…';
   try {
-    const updated = await updateRecord(detailId, { number: rawNumber, userNote: note });
+    const updated = await updateRecord(detailId, { number: rawNumber, userNote: note, speciesId });
     await refresh();
     element('detail-title').textContent = name(updated.number);
     status.textContent = 'Alterações salvas.';
@@ -608,6 +684,7 @@ async function setupOffline() {
   } catch { status.textContent = 'Abra com conexão para preparar o uso offline'; }
 }
 async function init() {
+  renderSpeciesCatalog();
   controls();
   try {
     await initSync();

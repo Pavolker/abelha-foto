@@ -1,7 +1,13 @@
 import { cp, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 await cp('public', 'dist', { recursive: true });
-const assets = ['index.html', 'styles.css', 'app.js', 'store.js', 'sync.js', 'sync-core.js', 'analysis.js', 'indicators.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
+const assets = [
+  'index.html', 'styles.css', 'app.js', 'store.js', 'sync.js', 'sync-core.js', 'analysis.js', 'indicators.js', 'species.js',
+  'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png',
+  'species/tetragona-clavipes.jpg', 'species/tetragonisca-angustula.jpg', 'species/leurotrigona-muelleri.jpg',
+  'species/melipona-quadrifasciata.jpg', 'species/scaptotrigona-postica.jpg', 'species/plebeia-droryana.jpg',
+  'species/scaptotrigona-bipunctata.jpg', 'species/melipona-flavolineata.jpg',
+];
 const hash = createHash('sha256');
 for (const asset of assets) hash.update(await readFile(`dist/${asset}`));
 const sw = (await readFile('public/sw.js', 'utf8'))

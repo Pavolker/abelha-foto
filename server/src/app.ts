@@ -23,6 +23,7 @@ const cursorSchema = z.string().regex(/^\d{1,18}$/);
 const updateBoxSchema = z.object({
   number: z.number().int().positive().max(1_000_000_000).optional(),
   userNote: z.string().max(500).nullable().optional(),
+  speciesId: z.string().regex(/^[a-z0-9-]{2,64}$/).nullable().optional(),
 }).strict();
 export function createApp(options: AppOptions) {
   const app = express();
@@ -87,7 +88,7 @@ export function createApp(options: AppOptions) {
     if (!id.success || !body.success) { response.status(400).json({ error: 'Dados de atualização inválidos.' }); return; }
     const userNote = body.data.userNote === undefined ? undefined : body.data.userNote === null ? null : body.data.userNote.trim() || null;
     try {
-      const updated = await options.boxes.update(response.locals.clientId, id.data, { number: body.data.number, userNote });
+      const updated = await options.boxes.update(response.locals.clientId, id.data, { number: body.data.number, userNote, speciesId: body.data.speciesId });
       if (!updated) { response.status(404).json({ error: 'Ficha não encontrada.' }); return; }
       response.json(updated);
     } catch (error) {
