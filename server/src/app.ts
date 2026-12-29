@@ -4,6 +4,7 @@ import { rateLimit } from 'express-rate-limit';
 import sharp, { type OutputInfo } from 'sharp';
 import { z } from 'zod';
 import { NumberConflictError, type BoxRepository } from './boxes.js';
+import type { MeliponaryDiagnosis } from './diagnosis.js';
 
 export interface AppOptions {
   origin: string;
@@ -15,6 +16,7 @@ export interface AppOptions {
   analysisAvailable?: boolean;
   retryAnalysis?: (clientId: string, id: string) => Promise<boolean>;
   upgradeIndicators?: (clientId: string) => Promise<number>;
+  diagnoseMeliponary?: (clientId: string) => Promise<MeliponaryDiagnosis>;
 }
 const idSchema = z.string().uuid();
 const captureDate = z.string().datetime({ offset: true });
@@ -141,6 +143,25 @@ export function createApp(options: AppOptions) {
     if (!options.analysisAvailable || !options.upgradeIndicators) { response.status(503).json({ error: 'Os indicadores ainda não estão disponíveis.' }); return; }
     try { response.status(202).json({ queued: await options.upgradeIndicators(response.locals.clientId), rubricVersion: 1 }); }
     catch (error) { next(error); }
+  });
+  app.use('/api/meliponary/diagnosis', async (request, response, next) => {
+    try {
+      const id = await options.userId(request);
+      if (!id) { response.status(401).json({ error: 'Entre na sua conta para gerar o diagnóstico.' }); return; }
+      if (request.get('X-Client-Id') !== id) { response.status(409).json({ error: 'A conta mudou. Reabra a conexão.', code: 'ACCOUNT_CHANGED' }); return; }
+      if (request.get('Origin') !== options.origin) { response.status(403).json({ error: 'Origem não permitida.' }); return; }
+      response.locals.clientId = id;
+      next();
+    } catch (error) { next(error); }
+  });
+  app.post('/api/meliponary/diagnosis', rateLimit({ windowMs: 60_000, limit: 5, keyGenerator: (_request, response) => response.locals.clientId as string, standardHeaders: 'draft-8', legacyHeaders: false }), async (_request, response, next) => {
+    try {
+      if (!options.analysisAvailable || !options.diagnoseMeliponary) { response.status(503).json({ error: 'O diagnóstico inteligente ainda não está disponível.' }); return; }
+      response.json(await options.diagnoseMeliponary(response.locals.clientId as string));
+    } catch (error) {
+      if (error instanceof Error && error.message === 'NO_BOXES') { response.status(400).json({ error: 'Cadastre pelo menos uma caixa antes de gerar o diagnóstico.' }); return; }
+      next(error);
+    }
   });
   app.use((_request, response) => response.status(404).json({ error: 'Caminho não encontrado.' }));
   app.use((error: unknown, _request: Request, response: Response, _next: NextFunction) => {

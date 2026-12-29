@@ -1,9 +1,10 @@
 import { addRecords, deleteRecord, listBoxes, claimGuestRecords, getOwner, updateRecord, type BoxRecord, type NewRecord } from './store.js';
-import { getSyncState, initSync, kickSync, onSyncChange, signInGoogle, signOut, retryPhotoAnalysis, recoverPhoto, type SyncState } from './sync.js';
+import { getSyncState, initSync, kickSync, onSyncChange, signInGoogle, signOut, retryPhotoAnalysis, recoverPhoto, getCachedDiagnosis, requestMeliponaryDiagnosis, type SyncState, type MeliponaryDiagnosis } from './sync.js';
 import { analysisLabels, isAnalysisResult, visibleObservation } from './analysis.js';
 import { indicatorLabels, indicatorCaption, visibleIndicator } from './indicators.js';
 import { BEE_SPECIES, findSpecies, type BeeSpecies } from './species.js';
 import { TERRITORY_MAP_IMAGE, TERRITORY_ZONES, findZone } from './zones.js';
+import { buildMeliponarySummary } from './meliponary-report.js';
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -27,10 +28,11 @@ let wantsCamera = false;
 let opening = false;
 let busy = false;
 let databaseReady = false;
-let currentView: 'camera' | 'gallery' | 'species' = 'gallery';
+let currentView: 'camera' | 'gallery' | 'species' | 'diagnosis' = 'gallery';
 let pending: NewRecord | undefined;
 let pendingOwner = '';
 let accountBusy = false;
+let diagnosisBusy = false;
 let detailURL: string | undefined;
 let detailId: string | undefined;
 let analysisBusy = false;
@@ -185,22 +187,25 @@ function render() {
 async function refresh() {
   records = await listBoxes();
   render();
+  if (currentView === 'diagnosis') void renderDiagnosis();
   if (detailDialog.open && detailId) {
     const current = records.find(record => record.id === detailId);
     if (current) { setDetailPhoto(current); renderAnalysis(current); }
     else detailDialog.close();
   }
 }
-function view(next: 'camera' | 'gallery' | 'species') {
+function view(next: 'camera' | 'gallery' | 'species' | 'diagnosis') {
   currentView = next;
   element('capture-view').hidden = next !== 'camera';
   element('gallery-view').hidden = next !== 'gallery';
   element('species-view').hidden = next !== 'species';
-  for (const key of ['camera', 'gallery', 'species'] as const) {
+  element('diagnosis-view').hidden = next !== 'diagnosis';
+  for (const key of ['camera', 'gallery', 'species', 'diagnosis'] as const) {
     element(`tab-${key}`).classList.toggle('active', key === next);
     element(`tab-${key}`).setAttribute('aria-pressed', String(key === next));
   }
   if (next !== 'camera') stopCamera();
+  if (next === 'diagnosis') void renderDiagnosis();
 }
 function stopCamera() {
   wantsCamera = false;
@@ -282,6 +287,7 @@ async function persistPending() {
     // Success is announced only after the IndexedDB transaction has committed.
     if (saved && pendingOwner === getOwner()) records.unshift(saved);
     render();
+  if (currentView === 'diagnosis') void renderDiagnosis();
     message(`${name(saved?.number || records[0].number)} criada. Pode fotografar a próxima.`, 'success');
     channel?.postMessage('updated');
     if (navigator.storage?.persist) void navigator.storage.persist().catch(() => false);
@@ -412,6 +418,158 @@ function openSpecies(species: BeeSpecies) {
   element('species-aspects').textContent = species.generalAspects;
   element<HTMLAnchorElement>('species-source').href = species.sourceUrl;
   speciesDialog.showModal();
+}
+function renderBarList(containerId: string, rows: { label: string; valueText: string; ratio: number }[], emptyText: string) {
+  const container = element(containerId);
+  container.replaceChildren();
+  if (!rows.length) {
+    const empty = document.createElement('p');
+    empty.className = 'small';
+    empty.textContent = emptyText;
+    container.append(empty);
+    return;
+  }
+  for (const row of rows) {
+    const item = document.createElement('div');
+    item.className = 'diag-bar-row';
+    const head = document.createElement('div');
+    head.className = 'diag-bar-head';
+    const label = document.createElement('span');
+    label.textContent = row.label;
+    const val = document.createElement('strong');
+    val.textContent = row.valueText;
+    head.append(label, val);
+    const track = document.createElement('div');
+    track.className = 'diag-bar-track';
+    const fill = document.createElement('div');
+    fill.className = 'diag-bar-fill';
+    fill.style.width = `${Math.max(0, Math.min(100, Math.round(row.ratio * 100)))}%`;
+    track.append(fill);
+    item.append(head, track);
+    container.append(item);
+  }
+}
+function renderAiDiagnosis(diagnosis: MeliponaryDiagnosis | null) {
+  const card = element('ai-diagnosis-card');
+  if (!diagnosis) { card.hidden = true; return; }
+  card.hidden = false;
+  const badge = element('ai-diagnosis-badge');
+  const statusMap = {
+    saudavel: { text: 'Estado geral: Saudável', cls: 'score-3' },
+    atencao: { text: 'Estado geral: Atenção', cls: 'score-2' },
+    critico: { text: 'Estado geral: Crítico', cls: 'score-1' },
+  }[diagnosis.overallStatus];
+  badge.textContent = statusMap.text;
+  badge.className = `indicator-score ${statusMap.cls}`;
+  element('ai-diagnosis-meta').textContent = `Gerado em ${dateFormat.format(new Date(diagnosis.generatedAt))} · ${diagnosis.totalBoxes} caixas avaliadas (${diagnosis.model}).`;
+  element('ai-diagnosis-exec').textContent = diagnosis.executiveSummary;
+  const fillList = (id: string, items: string[]) => {
+    const ul = element(id);
+    ul.replaceChildren();
+    for (const text of items) { const li = document.createElement('li'); li.textContent = text; ul.append(li); }
+  };
+  fillList('ai-strengths', diagnosis.strengths);
+  fillList('ai-risks', diagnosis.risksAndAlerts);
+  const actions = element('ai-actions');
+  actions.replaceChildren();
+  for (const item of diagnosis.priorityActions) {
+    const li = document.createElement('li');
+    const tag = document.createElement('strong');
+    tag.textContent = `[${item.priority.toUpperCase()}] ${item.target}: `;
+    li.append(tag, item.action);
+    actions.append(li);
+  }
+  const zones = element('ai-zones');
+  zones.replaceChildren();
+  for (const z of diagnosis.zoneInsights) {
+    const box = document.createElement('div');
+    box.className = 'ai-zone-item';
+    const title = document.createElement('strong');
+    title.textContent = `${z.zone}: `;
+    box.append(title, z.summary);
+    zones.append(box);
+  }
+  element('ai-limitations').textContent = diagnosis.limitations.join(' · ') || 'Avaliação baseada nas fotos externas e registros de manejo.';
+}
+async function renderDiagnosis() {
+  const summary = buildMeliponarySummary(records);
+  const syncState = getSyncState();
+  const runBtn = element<HTMLButtonElement>('run-diagnosis');
+  runBtn.disabled = diagnosisBusy || !records.length || !syncState.account || !syncState.analysisAvailable || !navigator.onLine;
+  element('diagnosis-status').textContent = !records.length
+    ? 'Cadastre caixas para gerar o diagnóstico do meliponário.'
+    : !syncState.account
+      ? 'Os indicadores abaixo são calculados localmente. Entre na sua conta Google para gerar o parecer completo com especialista (Gemini).'
+      : !syncState.analysisAvailable
+        ? 'Os indicadores abaixo são calculados localmente. O parecer inteligente está em preparação.'
+        : 'Painel atualizado com os dados locais. Toque no botão acima para gerar um novo parecer do especialista.';
+
+  const kpis = element('diagnosis-kpis');
+  kpis.replaceChildren();
+  const kpiItems = [
+    { label: 'Caixas', value: String(summary.totalBoxes), sub: `${summary.withSpecies} com espécie · ${summary.withZone} com zona` },
+    { label: 'Módulos', value: String(summary.totalModules), sub: summary.avgModules != null ? `Média de ${summary.avgModules} por caixa` : 'Sem módulos informados' },
+    { label: 'Ataques', value: String(summary.totalAttacks), sub: `${summary.totalDivisions} divisões registradas` },
+    { label: 'Colheitas', value: String(summary.totalHarvests), sub: `${summary.withAnalysis} fotos analisadas` },
+  ];
+  for (const kpi of kpiItems) {
+    const card = document.createElement('div');
+    card.className = 'kpi-card';
+    const label = document.createElement('span'); label.textContent = kpi.label;
+    const value = document.createElement('strong'); value.textContent = kpi.value;
+    const sub = document.createElement('small'); sub.textContent = kpi.sub;
+    card.append(label, value, sub);
+    kpis.append(card);
+  }
+
+  const alertsEl = element('diag-alerts');
+  alertsEl.replaceChildren();
+  if (!summary.alerts.length) {
+    const ok = document.createElement('p');
+    ok.className = 'small';
+    ok.textContent = summary.totalBoxes ? 'Nenhum alerta crítico ou ataque registrado até o momento.' : 'Nenhuma caixa cadastrada.';
+    alertsEl.append(ok);
+  } else {
+    for (const alert of summary.alerts.slice(0, 15)) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `diag-alert ${alert.severity}`;
+      const title = document.createElement('strong'); title.textContent = alert.title;
+      const detail = document.createElement('span'); detail.textContent = alert.detail;
+      btn.append(title, detail);
+      btn.addEventListener('click', () => {
+        const target = records.find(r => r.id === alert.boxId);
+        if (target) openDetail(target);
+      });
+      alertsEl.append(btn);
+    }
+  }
+
+  renderBarList(
+    'diag-indicators',
+    summary.indicators.filter(i => i.assessed > 0).map(i => ({
+      label: i.label,
+      valueText: `${i.average}/3 (${i.assessed})`,
+      ratio: (i.average || 0) / 3,
+    })),
+    'As médias aparecerão conforme as fotos forem analisadas.',
+  );
+
+  const maxSpecies = Math.max(1, ...summary.bySpecies.map(s => s.count));
+  renderBarList(
+    'diag-species',
+    summary.bySpecies.map(s => ({ label: s.label, valueText: String(s.count), ratio: s.count / maxSpecies })),
+    'Nenhuma caixa cadastrada.',
+  );
+
+  const maxZone = Math.max(1, ...summary.byZone.map(z => z.count));
+  renderBarList(
+    'diag-zones',
+    summary.byZone.map(z => ({ label: z.label, valueText: String(z.count), ratio: z.count / maxZone })),
+    'Nenhuma caixa cadastrada.',
+  );
+
+  renderAiDiagnosis(await getCachedDiagnosis());
 }
 function renderZoneCatalog() {
   const editSelect = element<HTMLSelectElement>('edit-zone');
@@ -586,9 +744,27 @@ element('discard-photo').addEventListener('click', () => {
 element('tab-camera').addEventListener('click', () => view('camera'));
 element('tab-gallery').addEventListener('click', () => view('gallery'));
 element('tab-species').addEventListener('click', () => view('species'));
+element('tab-diagnosis').addEventListener('click', () => view('diagnosis'));
+element('run-diagnosis').addEventListener('click', async () => {
+  if (diagnosisBusy) return;
+  diagnosisBusy = true;
+  element<HTMLButtonElement>('run-diagnosis').disabled = true;
+  element('diagnosis-status').textContent = 'Sincronizando fichas e consultando o especialista Gemini…';
+  try {
+    const diagnosis = await requestMeliponaryDiagnosis();
+    renderAiDiagnosis(diagnosis);
+    element('diagnosis-status').textContent = 'Parecer do especialista atualizado.';
+  } catch (error) {
+    element('diagnosis-status').textContent = error instanceof Error ? error.message : 'Não foi possível gerar o parecer agora.';
+  } finally {
+    diagnosisBusy = false;
+    await renderDiagnosis();
+  }
+});
 element('filter-zone').addEventListener('change', () => {
   activeZoneFilter = element<HTMLSelectElement>('filter-zone').value;
   render();
+  if (currentView === 'diagnosis') void renderDiagnosis();
 });
 for (const id of ['gallery-map-open', 'open-zone-map']) element(id).addEventListener('click', () => zoneMapDialog.showModal());
 element('edit-species').addEventListener('change', () => {

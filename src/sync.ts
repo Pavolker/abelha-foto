@@ -149,6 +149,30 @@ export async function signOut() {
   sessionChannel?.postMessage('changed');
   emit(true);
 }
+export interface MeliponaryDiagnosis {
+  generatedAt: string;
+  model: string;
+  totalBoxes: number;
+  overallStatus: 'saudavel' | 'atencao' | 'critico';
+  executiveSummary: string;
+  strengths: string[];
+  risksAndAlerts: string[];
+  priorityActions: { priority: 'alta' | 'media' | 'baixa'; action: string; target: string }[];
+  zoneInsights: { zone: string; summary: string }[];
+  limitations: string[];
+}
+export async function getCachedDiagnosis(ownerId = getOwner()): Promise<MeliponaryDiagnosis | null> {
+  return (await getMeta<MeliponaryDiagnosis>(`diagnosis:${ownerId}`)) || null;
+}
+export async function requestMeliponaryDiagnosis(): Promise<MeliponaryDiagnosis> {
+  const ownerId = state.account?.id;
+  if (!ownerId || !state.analysisAvailable) throw new Error('Conecte sua conta para gerar o diagnóstico.');
+  await kickSync();
+  const response = await api('meliponary/diagnosis', { method: 'POST' }, ownerId, 90_000);
+  const diagnosis = await response.json() as MeliponaryDiagnosis;
+  await setMeta(`diagnosis:${ownerId}`, diagnosis);
+  return diagnosis;
+}
 export async function retryPhotoAnalysis(id: string) {
   const ownerId = state.account?.id;
   if (!ownerId || !state.analysisAvailable) throw new Error('Conecte sua conta para analisar.');

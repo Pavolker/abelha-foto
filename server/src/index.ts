@@ -8,6 +8,7 @@ import { BoxRepository } from './boxes.js';
 import { createApp } from './app.js';
 import { GeminiPhotoAnalyzer } from './analysis.js';
 import { AnalysisQueue, startAnalysisWorker } from './analysis-worker.js';
+import { MeliponaryDiagnoser } from './diagnosis.js';
 
 const config = loadConfig();
 const pool = new Pool({ connectionString: config.DATABASE_URL, max: 10, connectionTimeoutMillis: 10_000, idleTimeoutMillis: 30_000 });
@@ -18,6 +19,7 @@ const photos = new S3Photos(config);
 const analysisAvailable = config.ANALYSIS_ENABLED === 'true' && Boolean(config.GEMINI_API_KEY);
 const analysisQueue = new AnalysisQueue(pool, config.ANALYSIS_DAILY_LIMIT);
 const stopAnalysis = analysisAvailable ? startAnalysisWorker(analysisQueue, photos, new GeminiPhotoAnalyzer(config.GEMINI_API_KEY!, config.GEMINI_VISION_MODEL)) : () => {};
+const diagnoser = analysisAvailable ? new MeliponaryDiagnoser(pool, config.GEMINI_API_KEY!, config.GEMINI_VISION_MODEL) : null;
 const app = createApp({
   origin: config.APP_ORIGIN,
   googleConfigured: Boolean(config.GOOGLE_CLIENT_ID && config.GOOGLE_CLIENT_SECRET),
@@ -25,6 +27,7 @@ const app = createApp({
   analysisAvailable,
   retryAnalysis: (clientId, id) => analysisQueue.retry(clientId, id),
   upgradeIndicators: clientId => analysisQueue.upgradeIndicators(clientId),
+  diagnoseMeliponary: diagnoser ? clientId => diagnoser.diagnose(clientId) : undefined,
   authHandler: toNodeHandler(auth),
   userId: async request => (await auth.api.getSession({ headers: fromNodeHeaders(request.headers) }))?.user.id || null,
   healthy: async () => { await pool.query('SELECT 1'); },

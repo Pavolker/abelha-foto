@@ -8,6 +8,7 @@ import { migrate } from '../dist/migrate.js';
 import { BoxRepository } from '../dist/boxes.js';
 import { createApp } from '../dist/app.js';
 import { AnalysisQueue } from '../dist/analysis-worker.js';
+import { MeliponaryDiagnoser } from '../dist/diagnosis.js';
 
 const database = process.env.TEST_DATABASE_URL;
 test('API real PostgreSQL: isolamento, repetição de envio, concorrência e falha de armazenamento', { skip: !database }, async t => {
@@ -29,7 +30,22 @@ test('API real PostgreSQL: isolamento, repetição de envio, concorrência e fal
       async delete(key) { files.delete(key); },
     };
     const queue = new AnalysisQueue(pool);
-    const app = createApp({ origin: 'http://localhost', googleConfigured: false, boxes: new BoxRepository(pool, photos), analysisAvailable: true, retryAnalysis: (owner,id) => queue.retry(owner,id), upgradeIndicators:owner=>queue.upgradeIndicators(owner), authHandler: toNodeHandler(auth), userId: async request => request.headers.cookie === 'test=a' ? a : request.headers.cookie === 'test=b' ? b : null, healthy: async () => { await pool.query('SELECT 1'); } });
+    const diagnoser = new MeliponaryDiagnoser(pool, 'fixture-key', 'gemini-3.5-flash-lite', async () => ({
+      status: 'completed',
+      outputs: [{
+        type: 'text',
+        text: JSON.stringify({
+          overallStatus: 'atencao',
+          executiveSummary: 'Meliponário em boa estrutura geral, com atenção à Caixa 099.',
+          strengths: ['Boa diversidade de espécies'],
+          risksAndAlerts: ['Ataque de formigas na Zona 5'],
+          priorityActions: [{ priority: 'alta', action: 'Revisar proteção contra formigas', target: 'Caixa 099 (Zona 5)' }],
+          zoneInsights: [{ zone: 'Zona 5', summary: 'Concentra manejo recente.' }],
+          limitations: ['Avaliação baseada apenas em registros externos.'],
+        }),
+      }],
+    }));
+    const app = createApp({ origin: 'http://localhost', googleConfigured: false, boxes: new BoxRepository(pool, photos), analysisAvailable: true, retryAnalysis: (owner,id) => queue.retry(owner,id), upgradeIndicators:owner=>queue.upgradeIndicators(owner), diagnoseMeliponary: owner => diagnoser.diagnose(owner), authHandler: toNodeHandler(auth), userId: async request => request.headers.cookie === 'test=a' ? a : request.headers.cookie === 'test=b' ? b : null, healthy: async () => { await pool.query('SELECT 1'); } });
     server = await new Promise(resolve => { const handle = app.listen(0, '127.0.0.1', () => resolve(handle)); });
     const base = `http://127.0.0.1:${server.address().port}/api`;
     const jpeg = await sharp({ create: { width: 40, height: 30, channels: 3, background: '#84a18a' } }).jpeg().toBuffer();
@@ -104,6 +120,18 @@ test('API real PostgreSQL: isolamento, repetição de envio, concorrência e fal
       assert.equal((await fetch(endpoint,{method:'POST',headers:{...headers(a),Origin:'https://other.example'}})).status,403);
       const response=await fetch(endpoint,{method:'POST',headers:headers(b)});
       assert.equal(response.status,202);assert.equal((await response.json()).queued,0);
+    });
+    await t.test('Diagnóstico geral exige sessão e origem, isola cliente e retorna parecer estruturado', async () => {
+      const endpoint = `${base}/meliponary/diagnosis`;
+      assert.equal((await fetch(endpoint, { method: 'POST' })).status, 401);
+      assert.equal((await fetch(endpoint, { method: 'POST', headers: { ...headers(a), Origin: 'https://other.example' } })).status, 403);
+      assert.equal((await fetch(endpoint, { method: 'POST', headers: { ...headers(b), 'X-Client-Id': a } })).status, 409);
+      const ok = await fetch(endpoint, { method: 'POST', headers: headers(a) });
+      assert.equal(ok.status, 200);
+      const body = await ok.json();
+      assert.equal(body.overallStatus, 'atencao');
+      assert.ok(body.totalBoxes >= 1);
+      assert.equal(body.priorityActions[0].priority, 'alta');
     });
     await t.test('Edição (PATCH) e exclusão (DELETE) respeitam isolamento, conflito de número e removem foto do S3', async () => {
       // Outro cliente não edita nem exclui ficha alheia

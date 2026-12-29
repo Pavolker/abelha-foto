@@ -24,7 +24,7 @@
 </header>
 <main>
   <div class="topline"><span class="eyebrow">MENOS CADASTRO. MAIS CAMPO.</span><span class="prototype">PROTÓTIPO 02</span></div>
-  <div class="page-heading"><div><h1>Seu meliponário, em fotos.</h1><p>Toque na foto de uma caixa para abrir a ficha.</p></div><nav aria-label="Área do aplicativo"><button id="tab-gallery" class="tab active" aria-pressed="true"><svg><use href="#grid"/></svg>Minhas caixas <span id="total">0</span></button><button id="tab-camera" class="tab" aria-pressed="false"><svg><use href="#camera"/></svg>Fotografar</button><button id="tab-species" class="tab" aria-pressed="false"><svg><use href="#box"/></svg>Espécies <span id="species-total">8</span></button></nav></div>
+  <div class="page-heading"><div><h1>Seu meliponário, em fotos.</h1><p>Toque na foto de uma caixa para abrir a ficha.</p></div><nav aria-label="Área do aplicativo"><button id="tab-gallery" class="tab active" aria-pressed="true"><svg><use href="#grid"/></svg>Minhas caixas <span id="total">0</span></button><button id="tab-diagnosis" class="tab" aria-pressed="false"><svg><use href="#check"/></svg>Diagnóstico</button><button id="tab-camera" class="tab" aria-pressed="false"><svg><use href="#camera"/></svg>Fotografar</button><button id="tab-species" class="tab" aria-pressed="false"><svg><use href="#box"/></svg>Espécies <span id="species-total">8</span></button></nav></div>
   <div id="fatal" class="notice error" role="alert" hidden></div>
   <section id="capture-view" aria-label="Cadastro por foto" hidden>
     <div class="capture-layout">
@@ -56,6 +56,31 @@
   <section id="species-view" aria-label="Espécies do meliponário" hidden>
     <div class="gallery-heading"><div><p>Catálogo oficial das 8 espécies do meliponário (A.B.E.L.H.A. / ICMBio). Toque para abrir a ficha técnica completa.</p></div></div>
     <div id="species-grid" class="gallery"></div>
+  </section>
+  <section id="diagnosis-view" aria-label="Diagnóstico geral do meliponário" hidden>
+    <div class="gallery-heading"><div><p id="diagnosis-summary">Visão consolidada do plantel, manejo, zonas e indicadores visuais.</p></div><button id="run-diagnosis" class="button green" type="button">Gerar parecer do especialista</button></div>
+    <p id="diagnosis-status" class="small" role="status" aria-live="polite"></p>
+    <div id="diagnosis-kpis" class="kpi-grid"></div>
+    <article id="ai-diagnosis-card" class="ai-diagnosis-card" hidden>
+      <div class="ai-diagnosis-top"><span class="eyebrow">PARECER DO ESPECIALISTA (GEMINI)</span><span id="ai-diagnosis-badge" class="indicator-score"></span></div>
+      <p id="ai-diagnosis-meta" class="small"></p>
+      <p id="ai-diagnosis-exec" class="ai-exec"></p>
+      <div class="ai-diagnosis-cols">
+        <div><h3>Pontos fortes</h3><ul id="ai-strengths"></ul></div>
+        <div><h3>Riscos e alertas</h3><ul id="ai-risks"></ul></div>
+      </div>
+      <h3>Plano de ação priorizado</h3>
+      <ul id="ai-actions" class="ai-actions"></ul>
+      <h3>Leitura por zona</h3>
+      <div id="ai-zones" class="ai-zones"></div>
+      <p class="small"><strong>Limites do parecer:</strong> <span id="ai-limitations"></span></p>
+    </article>
+    <div class="diagnosis-panels">
+      <section class="diag-panel"><h3>Alertas prioritários</h3><div id="diag-alerts" class="diag-alerts"></div></section>
+      <section class="diag-panel"><h3>Indicadores externos (média)</h3><div id="diag-indicators" class="diag-bars"></div></section>
+      <section class="diag-panel"><h3>Distribuição por espécie</h3><div id="diag-species" class="diag-bars"></div></section>
+      <section class="diag-panel"><h3>Distribuição por zona</h3><div id="diag-zones" class="diag-bars"></div></section>
+    </div>
   </section>
   <footer><span>FEITO PARA COMEÇAR NO CAMPO.</span><span id="offline-status">Preparando uso offline…</span></footer>
 </main>
