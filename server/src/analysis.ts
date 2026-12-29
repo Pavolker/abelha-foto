@@ -1,3 +1,4 @@
+import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
 import { indicatorsSchema, indicatorInstructions, normalizeIndicators, type Indicators } from './indicators.js';
 
@@ -78,37 +79,55 @@ export function normalizeVisualFields<T extends VisualAnalysis>(parsed: T): T {
   }
   return parsed;
 }
-export class OpenAIPhotoAnalyzer implements PhotoAnalyzer {
-  constructor(private readonly apiKey: string, private readonly model = 'gpt-5.4-mini', private readonly request: typeof fetch = fetch) {}
+export interface GeminiInteractionResponse {
+  status?: string;
+  outputs?: { type?: string; text?: string }[];
+  output_text?: string | null;
+}
+export type GeminiInteractionRunner = (params: Record<string, unknown>, options?: { signal?: AbortSignal }) => Promise<GeminiInteractionResponse>;
+
+export class GeminiPhotoAnalyzer implements PhotoAnalyzer {
+  private readonly run: GeminiInteractionRunner;
+  constructor(
+    apiKey: string,
+    private readonly model = 'gemini-3.5-flash-lite',
+    runner?: GeminiInteractionRunner,
+  ) {
+    if (runner) {
+      this.run = runner;
+    } else {
+      const ai = new GoogleGenAI({ apiKey });
+      this.run = (params, options) => ai.interactions.create(params as Parameters<typeof ai.interactions.create>[0], options) as Promise<GeminiInteractionResponse>;
+    }
+  }
   async analyze(photo: Buffer): Promise<AnalysisResult> {
-    let response: Response;
+    let response: GeminiInteractionResponse;
     try {
-      response = await this.request('https://api.openai.com/v1/responses', {
-        method: 'POST', signal: AbortSignal.timeout(90_000),
-        headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: this.model, store: false, max_output_tokens: 6500,
-          reasoning: { effort: 'none' },
-          instructions,
-          input: [{ role: 'user', content: [
-            { type: 'input_text', text: 'Preencha os dados visíveis desta caixa de abelhas. Uma foto, uma ficha.' },
-            { type: 'input_image', image_url: `data:image/jpeg;base64,${photo.toString('base64')}`, detail: 'high' },
-          ] }],
-          text: { format: { type: 'json_schema', name: 'bee_box_visual_scores', strict: true, schema: z.toJSONSchema(scoredVisualSchema, { target: 'draft-7' }) } },
-        }),
-      });
-    } catch { throw new AnalysisError('unavailable', true); }
-    if (!response.ok) {
-      const error = await response.json().catch(() => null) as { error?: { code?: string } } | null;
-      if (['insufficient_quota', 'credit_balance_exhausted', 'billing_hard_limit_reached', 'billing_not_active'].includes(error?.error?.code || '') || response.status === 402) throw new AnalysisError('billing');
-      throw new AnalysisError('unavailable', response.status === 429 || response.status >= 500);
+      response = await this.run({
+        model: this.model,
+        store: false,
+        system_instruction: instructions,
+        input: [
+          { type: 'text', text: 'Preencha os dados visíveis desta caixa de abelhas. Uma foto, uma ficha.' },
+          { type: 'image', data: photo.toString('base64'), mime_type: 'image/jpeg', resolution: 'high' },
+        ],
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: z.toJSONSchema(scoredVisualSchema, { target: 'draft-7' }),
+        },
+        generation_config: { max_output_tokens: 6500 },
+      }, { signal: AbortSignal.timeout(90_000) });
+    } catch (error) {
+      const status = typeof error === 'object' && error !== null && 'status' in error ? Number((error as { status?: unknown }).status) : 0;
+      const message = error instanceof Error ? error.message.toLowerCase() : '';
+      if (status === 402 || /billing|credit|payment|hard_limit/.test(message)) throw new AnalysisError('billing');
+      throw new AnalysisError('unavailable', status === 0 || status === 429 || status >= 500);
     }
     try {
-      const body = await response.json() as { status?: string; output?: { type: string; content?: { type: string; text?: string }[] }[] };
-      if (body.status !== 'completed') throw new Error('Resposta incompleta');
-      const output = body.output?.filter(item => item.type === 'message').flatMap(item => item.content || []);
-      if (!output || output.some(item => item.type === 'refusal')) throw new Error('Resposta recusada');
-      const text = output.filter(item => item.type === 'output_text').map(item => item.text || '').join('');
+      if (response.status && response.status !== 'completed') throw new Error('Resposta incompleta');
+      const text = response.output_text ?? (response.outputs || []).filter(item => item.type === 'text').map(item => item.text || '').join('');
+      if (!text) throw new Error('Resposta vazia');
       const parsed = parseScoredAnalysis(JSON.parse(text));
       return { ...parsed, schemaVersion: 1, rubricVersion: 1, analyzedAt: new Date().toISOString(), model: this.model };
     } catch { throw new AnalysisError('invalid_response'); }

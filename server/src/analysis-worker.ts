@@ -16,15 +16,15 @@ export class AnalysisQueue {
     try {
       await tx.query('BEGIN');
       const candidate = await tx.query<Job>(`SELECT client_id,id FROM boxes
-        WHERE (analysis_status='queued' AND analysis_available_at<=now())
-           OR (analysis_status='processing' AND analysis_available_at<=now())
+        WHERE deleted_at IS NULL AND ((analysis_status='queued' AND analysis_available_at<=now())
+           OR (analysis_status='processing' AND analysis_available_at<=now()))
         ORDER BY analysis_available_at,captured_at LIMIT 1`);
       const next = candidate.rows[0];
       if (!next) { await tx.query('COMMIT'); return null; }
       await lockClient(tx, next.client_id);
       // Recheck after locking: another replica may have claimed the same row.
       const eligible = await tx.query<Job>(`SELECT * FROM boxes WHERE client_id=$1 AND id=$2
-        AND analysis_status IN ('queued','processing') AND analysis_available_at<=now()`, [next.client_id, next.id]);
+        AND deleted_at IS NULL AND analysis_status IN ('queued','processing') AND analysis_available_at<=now()`, [next.client_id, next.id]);
       if (!eligible.rows[0]) { await tx.query('COMMIT'); return null; }
       if (eligible.rows[0].analysis_attempts >= 3) {
         await tx.query(`UPDATE boxes SET analysis_status='failed',analysis_error='unavailable',analysis_token=NULL,
@@ -68,7 +68,7 @@ export class AnalysisQueue {
       await tx.query('BEGIN'); await lockClient(tx, clientId);
       const changed = await tx.query(`UPDATE boxes SET analysis_status='queued',analysis_error=NULL,analysis_attempts=0,
         analysis_available_at=now(),analysis_token=NULL,version=nextval(pg_get_serial_sequence('boxes','version')),synced_at=now()
-        WHERE client_id=$1 AND id=$2 AND analysis_status='failed' RETURNING id`, [clientId, id]);
+        WHERE client_id=$1 AND id=$2 AND deleted_at IS NULL AND analysis_status='failed' RETURNING id`, [clientId, id]);
       await tx.query('COMMIT'); return Boolean(changed.rowCount);
     } catch (error) { await tx.query('ROLLBACK').catch(() => {}); throw error; }
     finally { tx.release(); }
@@ -82,7 +82,7 @@ export class AnalysisQueue {
       const updated = await tx.query(`UPDATE boxes SET analysis_status='queued',analysis_error=NULL,analysis_attempts=0,analysis_rubric_requested=1,
         analysis_available_at=now(),analysis_token=NULL,version=nextval(pg_get_serial_sequence('boxes','version')),synced_at=now()
         WHERE client_id=$1 AND id IN (SELECT id FROM boxes WHERE client_id=$1
-          AND analysis_status IN ('completed','failed') AND analysis_result IS NOT NULL
+          AND deleted_at IS NULL AND analysis_status IN ('completed','failed') AND analysis_result IS NOT NULL
           AND analysis_rubric_requested<1 AND (analysis_result->>'rubricVersion') IS DISTINCT FROM '1'
           ORDER BY number LIMIT 50)`, [clientId]);
       await tx.query('COMMIT'); return updated.rowCount || 0;

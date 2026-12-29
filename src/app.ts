@@ -1,4 +1,4 @@
-import { addRecords, listBoxes, claimGuestRecords, getOwner, type BoxRecord, type NewRecord } from './store.js';
+import { addRecords, deleteRecord, listBoxes, claimGuestRecords, getOwner, updateRecord, type BoxRecord, type NewRecord } from './store.js';
 import { getSyncState, initSync, kickSync, onSyncChange, signInGoogle, signOut, retryPhotoAnalysis, recoverPhoto, type SyncState } from './sync.js';
 import { analysisLabels, isAnalysisResult, visibleObservation } from './analysis.js';
 import { indicatorLabels, indicatorCaption, visibleIndicator } from './indicators.js';
@@ -293,6 +293,11 @@ function openDetail(record: BoxRecord) {
   element('detail-title').textContent = name(record.number);
   element('detail-date').textContent = `Cadastrada em ${dateFormat.format(new Date(record.createdAt))}, às ${timeFormat.format(new Date(record.createdAt))}.`;
   element('detail-storage').textContent = record.syncedAt ? 'Neste aparelho e na sua conta' : 'Salva neste aparelho';
+  element<HTMLInputElement>('edit-number').value = String(record.number);
+  element<HTMLTextAreaElement>('edit-note').value = record.userNote || '';
+  element('edit-status').textContent = '';
+  element('delete-open').hidden = false;
+  element('delete-confirm').hidden = true;
   renderAnalysis(record);
   detailDialog.showModal();
 }
@@ -411,7 +416,8 @@ async function importBackup(file: File) {
       const mime = raw.photo.slice(5, raw.photo.indexOf(';'));
       const photo = await photoFromFile(new Blob([bytes], { type: mime }));
       const preferredNumber = typeof raw.number === 'number' && Number.isSafeInteger(raw.number) && raw.number > 0 && raw.number < 1_000_000_000 ? raw.number : undefined;
-      restored.push({ id: raw.id, createdAt: new Date(raw.createdAt).toISOString(), preferredNumber, ...photo, analysis: isAnalysisResult(raw.analysis) ? raw.analysis : undefined });
+      const userNote = typeof raw.userNote === 'string' && raw.userNote.trim() ? raw.userNote.trim().slice(0, 500) : undefined;
+      restored.push({ id: raw.id, createdAt: new Date(raw.createdAt).toISOString(), preferredNumber, userNote, ...photo, analysis: isAnalysisResult(raw.analysis) ? raw.analysis : undefined });
       known.add(raw.id);
     }
     const saved = await addRecords(restored);
@@ -508,6 +514,48 @@ element('import').addEventListener('click', () => backupInput.click());
 backupInput.addEventListener('change', () => { const file = backupInput.files?.[0]; if (file) void importBackup(file); });
 for (const close of document.querySelectorAll<HTMLElement>('[data-close]')) close.addEventListener('click', () => close.closest('dialog')?.close());
 detailDialog.addEventListener('close', () => { if (detailURL) URL.revokeObjectURL(detailURL); detailURL = undefined; detailId = undefined; });
+element('save-edit').addEventListener('click', async () => {
+  if (!detailId) return;
+  const saveButton = element<HTMLButtonElement>('save-edit');
+  const status = element('edit-status');
+  const rawNumber = Number(element<HTMLInputElement>('edit-number').value);
+  const note = element<HTMLTextAreaElement>('edit-note').value;
+  saveButton.disabled = true;
+  status.textContent = 'Salvando…';
+  try {
+    const updated = await updateRecord(detailId, { number: rawNumber, userNote: note });
+    await refresh();
+    element('detail-title').textContent = name(updated.number);
+    status.textContent = 'Alterações salvas.';
+    channel?.postMessage('updated');
+    void kickSync();
+  } catch (error) {
+    status.textContent = error instanceof Error ? error.message : 'Não foi possível salvar.';
+  } finally { saveButton.disabled = false; }
+});
+element('delete-open').addEventListener('click', () => {
+  element('delete-open').hidden = true;
+  element('delete-confirm').hidden = false;
+});
+element('delete-no').addEventListener('click', () => {
+  element('delete-confirm').hidden = true;
+  element('delete-open').hidden = false;
+});
+element('delete-yes').addEventListener('click', async () => {
+  if (!detailId) return;
+  const yesButton = element<HTMLButtonElement>('delete-yes');
+  yesButton.disabled = true;
+  try {
+    await deleteRecord(detailId);
+    detailDialog.close();
+    await refresh();
+    message('Ficha excluída.');
+    channel?.postMessage('updated');
+    void kickSync();
+  } catch {
+    element('edit-status').textContent = 'Não foi possível excluir a ficha.';
+  } finally { yesButton.disabled = false; }
+});
 element('analysis-retry').addEventListener('click', async () => {
   if (!detailId || analysisBusy) return;
   analysisBusy = true; element<HTMLButtonElement>('analysis-retry').disabled = true;

@@ -6,7 +6,7 @@ import { migrate } from './migrate.js';
 import { S3Photos } from './photos.js';
 import { BoxRepository } from './boxes.js';
 import { createApp } from './app.js';
-import { OpenAIPhotoAnalyzer } from './analysis.js';
+import { GeminiPhotoAnalyzer } from './analysis.js';
 import { AnalysisQueue, startAnalysisWorker } from './analysis-worker.js';
 
 const config = loadConfig();
@@ -15,9 +15,9 @@ pool.on('error', () => console.error('Conexão PostgreSQL interrompida.'));
 const auth = createAuth(pool, config);
 await migrate(pool, auth);
 const photos = new S3Photos(config);
-const analysisAvailable = config.ANALYSIS_ENABLED === 'true' && Boolean(config.OPENAI_API_KEY);
+const analysisAvailable = config.ANALYSIS_ENABLED === 'true' && Boolean(config.GEMINI_API_KEY);
 const analysisQueue = new AnalysisQueue(pool, config.ANALYSIS_DAILY_LIMIT);
-const stopAnalysis = analysisAvailable ? startAnalysisWorker(analysisQueue, photos, new OpenAIPhotoAnalyzer(config.OPENAI_API_KEY!, config.OPENAI_VISION_MODEL)) : () => {};
+const stopAnalysis = analysisAvailable ? startAnalysisWorker(analysisQueue, photos, new GeminiPhotoAnalyzer(config.GEMINI_API_KEY!, config.GEMINI_VISION_MODEL)) : () => {};
 const app = createApp({
   origin: config.APP_ORIGIN,
   googleConfigured: Boolean(config.GOOGLE_CLIENT_ID && config.GOOGLE_CLIENT_SECRET),

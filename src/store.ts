@@ -2,10 +2,11 @@ import type { AnalysisResult, AnalysisStatus } from './analysis.js';
 export interface BoxRecord {
   id: string; number: number; createdAt: string; photo: Blob; width: number; height: number;
   ownerId: string; syncedAt?: string;
+  userNote?: string | null; dirty?: boolean;
   analysisStatus?: AnalysisStatus; analysis?: AnalysisResult | null; analysisError?: string | null;
 }
 export type NewRecord = Omit<BoxRecord, 'number' | 'ownerId' | 'syncedAt'> & { preferredNumber?: number };
-export type SyncedRecord = Pick<BoxRecord, 'id' | 'number' | 'createdAt' | 'width' | 'height' | 'analysisStatus' | 'analysis' | 'analysisError'> & { syncedAt: string };
+export type SyncedRecord = Pick<BoxRecord, 'id' | 'number' | 'createdAt' | 'width' | 'height' | 'userNote' | 'analysisStatus' | 'analysis' | 'analysisError'> & { syncedAt: string; deletedAt?: string | null };
 type StoredRecord = Omit<BoxRecord, 'photo'> & { photo?: Blob; photoBytes?: ArrayBuffer; photoType?: string };
 function fromStored(raw: StoredRecord): BoxRecord {
   const { photoBytes, photoType, photo, ...metadata } = raw;
@@ -115,7 +116,7 @@ export async function addRecords(records: NewRecord[], ownerId = activeOwner): P
         exists.onsuccess = () => {
           if (exists.result !== undefined) { advance(); return; }
           const save = (number: number) => {
-            const entry: BoxRecord = { id: record.id, number, ownerId, photo: record.photo, width: record.width, height: record.height, createdAt: record.createdAt, analysis: record.analysis };
+            const entry: BoxRecord = { id: record.id, number, ownerId, photo: record.photo, width: record.width, height: record.height, createdAt: record.createdAt, userNote: record.userNote ?? null, analysis: record.analysis };
             next = Math.max(next, number + 1);
             const { photo: _photo, ...metadata } = entry;
             boxes.add({ ...metadata, photoBytes: photo.bytes, photoType: photo.type }); saved.push(entry); advance();
@@ -160,7 +161,10 @@ export async function mergeSynced(record: SyncedRecord, photo: Blob | undefined,
             boxes.put({ ...other, number: next++ });
           }
           const bytes = photo ? photoBytes : local?.photoBytes || photoBytes;
-          boxes.put({ id: record.id, ownerId, number: record.number, createdAt: record.createdAt, width: record.width, height: record.height, syncedAt: record.syncedAt,
+          const keepLocalEdits = Boolean(local?.dirty);
+          boxes.put({ id: record.id, ownerId, number: keepLocalEdits ? local!.number : record.number, createdAt: record.createdAt, width: record.width, height: record.height, syncedAt: record.syncedAt,
+            userNote: keepLocalEdits ? local?.userNote ?? null : record.userNote ?? null,
+            dirty: keepLocalEdits ? true : undefined,
             ...(bytes?.byteLength ? { photoBytes: bytes, photoType: source?.type || local?.photoType || 'image/jpeg' } : { photo: local?.photo }),
             analysisStatus: record.analysisStatus, analysis: record.analysis === undefined ? local?.analysis : record.analysis, analysisError: record.analysisError });
           meta.put(next, `next:${ownerId}`);
@@ -188,6 +192,122 @@ export async function replacePhoto(id: string, photo: Blob, ownerId: string): Pr
     };
     tx.oncomplete = () => resolve();
     tx.onabort = tx.onerror = () => reject(tx.error || new Error('Ficha não encontrada na conta.'));
+  });
+}
+export async function updateRecord(id: string, patch: { number?: number; userNote?: string | null }, ownerId = activeOwner): Promise<BoxRecord> {
+  if (patch.number !== undefined && (!Number.isSafeInteger(patch.number) || patch.number <= 0 || patch.number > 1_000_000_000)) {
+    throw new Error('Informe um número de caixa válido.');
+  }
+  const db = await openDatabase();
+  let updated: StoredRecord | undefined;
+  let failure: Error | undefined;
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(['records', 'meta'], 'readwrite');
+    const boxes = tx.objectStore('records');
+    const meta = tx.objectStore('meta');
+    const req = boxes.get([ownerId, id]);
+    req.onsuccess = () => {
+      const current = req.result as StoredRecord | undefined;
+      if (!current) { failure = new Error('Ficha não encontrada.'); tx.abort(); return; }
+      const nextNumber = patch.number ?? current.number;
+      const applyUpdate = () => {
+        const nextNote = patch.userNote === undefined ? (current.userNote ?? null) : (patch.userNote?.trim().slice(0, 500) || null);
+        updated = {
+          ...current,
+          number: nextNumber,
+          userNote: nextNote,
+          dirty: current.syncedAt ? true : current.dirty,
+        };
+        boxes.put(updated);
+      };
+      if (nextNumber !== current.number) {
+        const occupied = boxes.index('ownerNumber').getKey([ownerId, nextNumber]);
+        occupied.onsuccess = () => {
+          if (occupied.result !== undefined) {
+            failure = new Error('Este número de caixa já está em uso.');
+            tx.abort();
+            return;
+          }
+          const counter = meta.get(`next:${ownerId}`);
+          counter.onsuccess = () => {
+            const next = Math.max((counter.result as number | undefined) || 1, nextNumber + 1);
+            meta.put(next, `next:${ownerId}`);
+            applyUpdate();
+          };
+        };
+      } else {
+        applyUpdate();
+      }
+    };
+    tx.oncomplete = () => resolve();
+    tx.onabort = tx.onerror = () => reject(failure || tx.error || new Error('Não foi possível atualizar a ficha.'));
+  });
+  return fromStored(updated!);
+}
+export async function clearDirty(id: string, serverRecord: SyncedRecord, ownerId = activeOwner): Promise<void> {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('records', 'readwrite');
+    const store = tx.objectStore('records');
+    const req = store.get([ownerId, id]);
+    req.onsuccess = () => {
+      const current = req.result as StoredRecord | undefined;
+      if (!current) return;
+      const next = { ...current, number: serverRecord.number, userNote: serverRecord.userNote ?? null, syncedAt: serverRecord.syncedAt };
+      delete next.dirty;
+      store.put(next);
+    };
+    tx.oncomplete = () => resolve();
+    tx.onabort = tx.onerror = () => reject(tx.error);
+  });
+}
+export async function deleteRecord(id: string, ownerId = activeOwner): Promise<void> {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['records', 'meta'], 'readwrite');
+    const store = tx.objectStore('records');
+    const meta = tx.objectStore('meta');
+    const req = store.get([ownerId, id]);
+    req.onsuccess = () => {
+      const current = req.result as StoredRecord | undefined;
+      if (!current) return;
+      store.delete([ownerId, id]);
+      if (current.syncedAt && ownerId) {
+        const listReq = meta.get(`pendingDeletes:${ownerId}`);
+        listReq.onsuccess = () => {
+          const list = Array.isArray(listReq.result) ? (listReq.result as string[]) : [];
+          if (!list.includes(id)) meta.put([...list, id], `pendingDeletes:${ownerId}`);
+        };
+      }
+    };
+    tx.oncomplete = () => resolve();
+    tx.onabort = tx.onerror = () => reject(tx.error || new Error('Não foi possível excluir a ficha.'));
+  });
+}
+export async function removeSyncedRecord(id: string, ownerId = activeOwner): Promise<void> {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('records', 'readwrite');
+    tx.objectStore('records').delete([ownerId, id]);
+    tx.oncomplete = () => resolve();
+    tx.onabort = tx.onerror = () => reject(tx.error);
+  });
+}
+export async function getPendingDeletes(ownerId = activeOwner): Promise<string[]> {
+  return (await getMeta<string[]>(`pendingDeletes:${ownerId}`)) || [];
+}
+export async function clearPendingDelete(id: string, ownerId = activeOwner): Promise<void> {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('meta', 'readwrite');
+    const meta = tx.objectStore('meta');
+    const req = meta.get(`pendingDeletes:${ownerId}`);
+    req.onsuccess = () => {
+      const list = Array.isArray(req.result) ? (req.result as string[]) : [];
+      meta.put(list.filter(item => item !== id), `pendingDeletes:${ownerId}`);
+    };
+    tx.oncomplete = () => resolve();
+    tx.onabort = tx.onerror = () => reject(tx.error);
   });
 }
 export async function claimGuestRecords(ownerId: string): Promise<number> {

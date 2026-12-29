@@ -1,10 +1,12 @@
-import { getBox, getMeta, listBoxes, mergeSynced, replacePhoto, setMeta, type BoxRecord, type SyncedRecord } from './store.js';
+import { clearDirty, clearPendingDelete, getBox, getMeta, getPendingDeletes, listBoxes, mergeSynced, removeSyncedRecord, replacePhoto, setMeta, type BoxRecord, type SyncedRecord } from './store.js';
 import { isAnalysisResult } from './analysis.js';
 
 export interface CloudBox extends SyncedRecord { version: string; bytes: number }
 export interface CloudPage { boxes: CloudBox[]; cursor: string; hasMore: boolean }
 export interface SyncTransport {
   upload(record: BoxRecord): Promise<CloudBox>;
+  update?(record: BoxRecord): Promise<CloudBox>;
+  remove?(id: string): Promise<void>;
   list(cursor: string): Promise<CloudPage>;
   photo(id: string): Promise<Blob>;
   upgradeIndicators?(): Promise<void>;
@@ -32,19 +34,43 @@ export function isCloudBox(value: unknown): value is CloudBox {
     && typeof record.createdAt === 'string' && Number.isFinite(Date.parse(record.createdAt))
     && typeof record.syncedAt === 'string' && Number.isFinite(Date.parse(record.syncedAt))
     && typeof record.version === 'string' && /^\d{1,18}$/.test(record.version)
+    && (record.userNote === undefined || record.userNote === null || typeof record.userNote === 'string')
+    && (record.deletedAt === undefined || record.deletedAt === null || (typeof record.deletedAt === 'string' && Number.isFinite(Date.parse(record.deletedAt))))
     && (record.analysisStatus === undefined || ['queued','processing','completed','failed'].includes(String(record.analysisStatus)))
     && (record.analysis == null || isAnalysisResult(record.analysis));
 }
 export async function synchronize(ownerId: string, transport: SyncTransport, changed: () => void = () => {}) {
   if (!ownerId) throw new Error('Entre na sua conta.');
-  const pending = (await listBoxes(ownerId)).filter(record => !record.syncedAt).reverse();
+  if (transport.remove) {
+    for (const id of await getPendingDeletes(ownerId)) {
+      await transport.remove(id);
+      await clearPendingDelete(id, ownerId);
+    }
+  }
+  const allLocal = await listBoxes(ownerId);
+  const pending = allLocal.filter(record => !record.syncedAt).reverse();
   for (const entry of pending) {
     const current = await getBox(entry.id, ownerId);
     if (!current || current.syncedAt) continue;
-    const receipt = await transport.upload(current);
+    let receipt = await transport.upload(current);
     if (!isCloudBox(receipt) || receipt.id !== entry.id) throw new Error('Resposta de sincronização inválida.');
+    if (current.userNote && transport.update && receipt.userNote !== current.userNote) {
+      receipt = await transport.update(current);
+      if (!isCloudBox(receipt) || receipt.id !== entry.id) throw new Error('Resposta de sincronização inválida.');
+    }
     await mergeSynced(receipt, undefined, ownerId);
     changed();
+  }
+  if (transport.update) {
+    const dirty = allLocal.filter(record => record.syncedAt && record.dirty);
+    for (const entry of dirty) {
+      const current = await getBox(entry.id, ownerId);
+      if (!current || !current.syncedAt || !current.dirty) continue;
+      const updated = await transport.update(current);
+      if (!isCloudBox(updated) || updated.id !== entry.id) throw new Error('Resposta de atualização inválida.');
+      await clearDirty(entry.id, updated, ownerId);
+      changed();
+    }
   }
   if (transport.upgradeIndicators) await transport.upgradeIndicators();
   let cursor = await getMeta<string>(`cursor:${ownerId}`) || '0';
@@ -53,6 +79,11 @@ export async function synchronize(ownerId: string, transport: SyncTransport, cha
     if (!Array.isArray(page.boxes) || typeof page.hasMore !== 'boolean' || typeof page.cursor !== 'string' || !/^\d{1,18}$/.test(page.cursor) || page.boxes.length > 100 || (page.hasMore && page.cursor === cursor)) throw new Error('Lista de sincronização inválida.');
     for (const record of page.boxes) {
       if (!isCloudBox(record)) throw new Error('Ficha recebida inválida.');
+      if (record.deletedAt) {
+        await removeSyncedRecord(record.id, ownerId);
+        changed();
+        continue;
+      }
       const local = await getBox(record.id, ownerId);
       const photo = local ? undefined : await transport.photo(record.id);
       if (photo && (photo.size === 0 || photo.size > 5 * 1024 * 1024 || photo.type !== 'image/jpeg')) throw new Error('Foto recebida inválida.');

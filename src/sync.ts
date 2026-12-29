@@ -1,4 +1,4 @@
-import { getMeta, getOwner, listBoxes, setMeta, setOwner, type BoxRecord } from './store.js';
+import { getMeta, getOwner, getPendingDeletes, listBoxes, setMeta, setOwner, type BoxRecord } from './store.js';
 import { synchronize, prepareAnalysisSync, recoverSyncedPhoto, type CloudBox, type CloudPage, type SyncTransport } from './sync-core.js';
 
 export interface Account { id: string; email: string; name: string }
@@ -28,7 +28,12 @@ async function api(path: string, init: RequestInit = {}, ownerId?: string, timeo
   const headers = new Headers(init.headers);
   if (ownerId) headers.set('X-Client-Id', ownerId);
   const response = await fetch(`/api/${path}`, { ...init, headers, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(timeout) });
-  if (ownerId && [401, 409].includes(response.status)) throw new AccountChanged('Entre novamente para continuar.');
+  if (ownerId && response.status === 401) throw new AccountChanged('Entre novamente para continuar.');
+  if (ownerId && response.status === 409) {
+    const body = await response.clone().json().catch(() => null) as { code?: string; error?: string } | null;
+    if (body?.code === 'NUMBER_CONFLICT') throw new Error(body.error || 'Este número de caixa já está em uso.');
+    throw new AccountChanged('Entre novamente para continuar.');
+  }
   if (!response.ok) throw new Error('A conexão com a conta não está disponível.');
   return response;
 }
@@ -42,6 +47,13 @@ const transport = (ownerId: string): SyncTransport => ({
   async upload(record: BoxRecord) {
     const response = await api(`boxes/${record.id}`, { method: 'PUT', headers: { 'Content-Type': 'image/jpeg', 'X-Box-Created-At': record.createdAt, 'X-Box-Number': String(record.number) }, body: record.photo }, ownerId);
     return await response.json() as CloudBox;
+  },
+  async update(record: BoxRecord) {
+    const response = await api(`boxes/${record.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ number: record.number, userNote: record.userNote ?? null }) }, ownerId);
+    return await response.json() as CloudBox;
+  },
+  async remove(id: string) {
+    await api(`boxes/${id}`, { method: 'DELETE' }, ownerId);
   },
   async list(cursor: string) { return await (await api(`boxes?after=${encodeURIComponent(cursor)}`, {}, ownerId)).json() as CloudPage; },
   async photo(id: string) { return (await api(`boxes/${id}/photo`, {}, ownerId)).blob(); },
@@ -81,12 +93,12 @@ export async function kickSync(): Promise<void> {
     do {
       queued = false;
       if (getOwner() !== account.id || document.hidden) return;
-      state = { ...state, pending: (await listBoxes(account.id)).filter(record => !record.syncedAt).length };
+      state = { ...state, pending: (await listBoxes(account.id)).filter(record => !record.syncedAt || record.dirty).length + (await getPendingDeletes(account.id)).length };
       if (!navigator.onLine) { state = { ...state, status: 'offline', message: 'Sem conexão. As fotos estão salvas neste aparelho.' }; emit(); return; }
       state = { ...state, status: 'syncing', message: 'Sincronizando suas fichas…' }; emit();
       try {
         await synchronize(account.id, transport(account.id), () => emit(true));
-        const pending = (await listBoxes(account.id)).filter(record => !record.syncedAt).length;
+        const pending = (await listBoxes(account.id)).filter(record => !record.syncedAt || record.dirty).length + (await getPendingDeletes(account.id)).length;
         state = { ...state, status: pending ? 'syncing' : 'synced', pending, message: pending ? 'Enviando novas fotos…' : 'Suas fichas estão sincronizadas.' };
         queued ||= pending > 0;
         emit(true);

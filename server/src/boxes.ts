@@ -2,17 +2,29 @@ import type { Pool } from 'pg';
 import type { PhotoStore } from './photos.js';
 import { normalizeAnalysisResult, type AnalysisResult, type AnalysisStatus, type AnalysisErrorCode } from './analysis.js';
 
+export class NumberConflictError extends Error {
+  constructor() { super('Este número de caixa já está em uso.'); }
+}
 export interface CloudBox {
   id: string; number: number; createdAt: string; width: number; height: number;
   bytes: number; version: string; syncedAt: string;
+  userNote?: string | null; deletedAt?: string | null;
   analysisStatus: AnalysisStatus; analysis: AnalysisResult | null; analysisError: AnalysisErrorCode | null;
 }
 interface Row {
   id: string; number: number; captured_at: Date; width: number; height: number;
   bytes: number; version: string; synced_at: Date; object_key: string;
+  user_note: string | null; deleted_at: Date | null;
   analysis_status: AnalysisStatus; analysis_result: AnalysisResult | null; analysis_error: AnalysisErrorCode | null;
 }
-const serialize = (row: Row): CloudBox => ({ id: row.id, number: row.number, createdAt: row.captured_at.toISOString(), width: row.width, height: row.height, bytes: row.bytes, version: row.version, syncedAt: row.synced_at.toISOString(), analysisStatus: row.analysis_status, analysis: row.analysis_result ? normalizeAnalysisResult(structuredClone(row.analysis_result)) : null, analysisError: row.analysis_error });
+const serialize = (row: Row): CloudBox => ({
+  id: row.id, number: row.number, createdAt: row.captured_at.toISOString(), width: row.width, height: row.height,
+  bytes: row.bytes, version: row.version, syncedAt: row.synced_at.toISOString(),
+  userNote: row.user_note, deletedAt: row.deleted_at ? row.deleted_at.toISOString() : null,
+  analysisStatus: row.analysis_status,
+  analysis: row.analysis_result ? normalizeAnalysisResult(structuredClone(row.analysis_result)) : null,
+  analysisError: row.analysis_error,
+});
 
 export class BoxRepository {
   constructor(private readonly pool: Pool, private readonly photos: PhotoStore) {}
@@ -53,8 +65,53 @@ export class BoxRepository {
     return { boxes: rows.map(serialize), cursor: rows.at(-1)?.version || cursor, hasMore: result.rows.length > 100 };
   }
   async photo(clientId: string, id: string): Promise<Buffer | null> {
-    const result = await this.pool.query<{ object_key: string }>('SELECT object_key FROM boxes WHERE client_id=$1 AND id=$2', [clientId, id]);
+    const result = await this.pool.query<{ object_key: string }>('SELECT object_key FROM boxes WHERE client_id=$1 AND id=$2 AND deleted_at IS NULL', [clientId, id]);
     if (!result.rows[0]) return null;
     return this.photos.get(result.rows[0].object_key);
+  }
+  async update(clientId: string, id: string, input: { number?: number; userNote?: string | null }): Promise<CloudBox | null> {
+    const tx = await this.pool.connect();
+    try {
+      await tx.query('BEGIN');
+      await tx.query('SELECT id FROM clients WHERE id=$1 FOR UPDATE', [clientId]);
+      const current = await tx.query<Row>('SELECT * FROM boxes WHERE client_id=$1 AND id=$2 AND deleted_at IS NULL', [clientId, id]);
+      if (!current.rows[0]) { await tx.query('COMMIT'); return null; }
+      const nextNumber = input.number ?? current.rows[0].number;
+      if (nextNumber !== current.rows[0].number) {
+        const occupied = await tx.query('SELECT 1 FROM boxes WHERE client_id=$1 AND number=$2 AND id<>$3', [clientId, nextNumber, id]);
+        if (occupied.rowCount) throw new NumberConflictError();
+        await tx.query('UPDATE clients SET next_number=GREATEST(next_number,$2) WHERE id=$1', [clientId, nextNumber + 1]);
+      }
+      const nextNote = input.userNote === undefined ? current.rows[0].user_note : input.userNote;
+      const updated = await tx.query<Row>(`UPDATE boxes SET number=$3,user_note=$4,version=nextval(pg_get_serial_sequence('boxes','version')),synced_at=now()
+        WHERE client_id=$1 AND id=$2 RETURNING *`, [clientId, id, nextNumber, nextNote]);
+      await tx.query('COMMIT');
+      return serialize(updated.rows[0]);
+    } catch (error) {
+      await tx.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally { tx.release(); }
+  }
+  async delete(clientId: string, id: string): Promise<boolean> {
+    const tx = await this.pool.connect();
+    let objectKey: string | null = null;
+    try {
+      await tx.query('BEGIN');
+      await tx.query('SELECT id FROM clients WHERE id=$1 FOR UPDATE', [clientId]);
+      const current = await tx.query<{ object_key: string; deleted_at: Date | null }>('SELECT object_key,deleted_at FROM boxes WHERE client_id=$1 AND id=$2', [clientId, id]);
+      if (!current.rows[0]) { await tx.query('COMMIT'); return false; }
+      if (current.rows[0].deleted_at) { await tx.query('COMMIT'); return true; }
+      objectKey = current.rows[0].object_key;
+      await tx.query(`UPDATE boxes SET deleted_at=now(),analysis_token=NULL,version=nextval(pg_get_serial_sequence('boxes','version')),synced_at=now()
+        WHERE client_id=$1 AND id=$2`, [clientId, id]);
+      await tx.query('COMMIT');
+    } catch (error) {
+      await tx.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally { tx.release(); }
+    if (objectKey && this.photos.delete) {
+      await this.photos.delete(objectKey).catch(() => {});
+    }
+    return true;
   }
 }

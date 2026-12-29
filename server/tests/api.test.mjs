@@ -26,6 +26,7 @@ test('API real PostgreSQL: isolamento, repetição de envio, concorrência e fal
     const photos = {
       async put(key, value) { if (failNext) { failNext = false; throw new Error('Storage indisponível'); } writes++; files.set(key, value); },
       async get(key) { return files.get(key); },
+      async delete(key) { files.delete(key); },
     };
     const queue = new AnalysisQueue(pool);
     const app = createApp({ origin: 'http://localhost', googleConfigured: false, boxes: new BoxRepository(pool, photos), analysisAvailable: true, retryAnalysis: (owner,id) => queue.retry(owner,id), upgradeIndicators:owner=>queue.upgradeIndicators(owner), authHandler: toNodeHandler(auth), userId: async request => request.headers.cookie === 'test=a' ? a : request.headers.cookie === 'test=b' ? b : null, healthy: async () => { await pool.query('SELECT 1'); } });
@@ -103,6 +104,26 @@ test('API real PostgreSQL: isolamento, repetição de envio, concorrência e fal
       assert.equal((await fetch(endpoint,{method:'POST',headers:{...headers(a),Origin:'https://other.example'}})).status,403);
       const response=await fetch(endpoint,{method:'POST',headers:headers(b)});
       assert.equal(response.status,202);assert.equal((await response.json()).queued,0);
+    });
+    await t.test('Edição (PATCH) e exclusão (DELETE) respeitam isolamento, conflito de número e removem foto do S3', async () => {
+      // Outro cliente não edita nem exclui ficha alheia
+      const otherPatch = await fetch(`${base}/boxes/${id}`, { method: 'PATCH', headers: { ...headers(b), 'Content-Type': 'application/json' }, body: JSON.stringify({ userNote: 'invasão' }) });
+      assert.equal(otherPatch.status, 404);
+      // Conflito de número com outra ficha existente (número 2 pertence a outra caixa de a)
+      const conflict = await fetch(`${base}/boxes/${id}`, { method: 'PATCH', headers: { ...headers(a), 'Content-Type': 'application/json' }, body: JSON.stringify({ number: 2 }) });
+      assert.equal(conflict.status, 409);
+      assert.equal((await conflict.json()).code, 'NUMBER_CONFLICT');
+      // Edição válida atualiza número e anotação
+      const okPatch = await fetch(`${base}/boxes/${id}`, { method: 'PATCH', headers: { ...headers(a), 'Content-Type': 'application/json' }, body: JSON.stringify({ number: 99, userNote: 'Caixa revisada' }) });
+      assert.equal(okPatch.status, 200);
+      const updated = await okPatch.json();
+      assert.equal(updated.number, 99);
+      assert.equal(updated.userNote, 'Caixa revisada');
+      // Exclusão marca deletedAt, remove foto e retorna 404 na foto
+      const del = await fetch(`${base}/boxes/${id}`, { method: 'DELETE', headers: headers(a) });
+      assert.equal(del.status, 204);
+      assert.equal((await fetch(`${base}/boxes/${id}/photo`, { headers: headers(a) })).status, 404);
+      assert.equal(files.has(`clients/${a}/boxes/${id}.jpg`), false);
     });
   } finally {
     if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }

@@ -3,7 +3,7 @@ import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import sharp, { type OutputInfo } from 'sharp';
 import { z } from 'zod';
-import type { BoxRepository } from './boxes.js';
+import { NumberConflictError, type BoxRepository } from './boxes.js';
 
 export interface AppOptions {
   origin: string;
@@ -20,6 +20,10 @@ const idSchema = z.string().uuid();
 const captureDate = z.string().datetime({ offset: true });
 const preferredNumber = z.coerce.number().int().positive().max(1_000_000_000).optional();
 const cursorSchema = z.string().regex(/^\d{1,18}$/);
+const updateBoxSchema = z.object({
+  number: z.number().int().positive().max(1_000_000_000).optional(),
+  userNote: z.string().max(500).nullable().optional(),
+}).strict();
 export function createApp(options: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
@@ -75,6 +79,28 @@ export function createApp(options: AppOptions) {
       const photo = await options.boxes.photo(response.locals.clientId, id.data);
       if (!photo) { response.status(404).json({ error: 'Ficha não encontrada.' }); return; }
       response.type('image/jpeg').send(photo);
+    } catch (error) { next(error); }
+  });
+  app.patch('/api/boxes/:id', express.json({ limit: '16kb' }), async (request, response, next) => {
+    const id = idSchema.safeParse(request.params.id);
+    const body = updateBoxSchema.safeParse(request.body);
+    if (!id.success || !body.success) { response.status(400).json({ error: 'Dados de atualização inválidos.' }); return; }
+    const userNote = body.data.userNote === undefined ? undefined : body.data.userNote === null ? null : body.data.userNote.trim() || null;
+    try {
+      const updated = await options.boxes.update(response.locals.clientId, id.data, { number: body.data.number, userNote });
+      if (!updated) { response.status(404).json({ error: 'Ficha não encontrada.' }); return; }
+      response.json(updated);
+    } catch (error) {
+      if (error instanceof NumberConflictError) { response.status(409).json({ error: error.message, code: 'NUMBER_CONFLICT' }); return; }
+      next(error);
+    }
+  });
+  app.delete('/api/boxes/:id', async (request, response, next) => {
+    const id = idSchema.safeParse(request.params.id);
+    if (!id.success) { response.status(400).json({ error: 'Ficha inválida.' }); return; }
+    try {
+      await options.boxes.delete(response.locals.clientId, id.data);
+      response.status(204).end();
     } catch (error) { next(error); }
   });
   app.post('/api/boxes/:id/analysis/retry', rateLimit({ windowMs: 60_000, limit: 5, keyGenerator: (_request, response) => response.locals.clientId as string, standardHeaders: 'draft-8', legacyHeaders: false }), async (request, response, next) => {

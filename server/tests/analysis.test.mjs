@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { OpenAIPhotoAnalyzer, AnalysisError, parseVisualAnalysis, parseScoredAnalysis } from '../dist/analysis.js';
+import { GeminiPhotoAnalyzer, AnalysisError, parseVisualAnalysis, parseScoredAnalysis } from '../dist/analysis.js';
 
 const visual = () => ({ boxVisible: true, photoQuality: 'boa', summary: 'Caixa retangular de madeira aparente.', fields: {
   shape: { value: 'Retangular', confidence: 'alta', evidence: 'Faces externas retas visíveis.' },
@@ -10,18 +10,22 @@ const ratings = () => Object.fromEntries(['bodyIntegrity','moduleFit','lidCondit
 const scored = () => ({...visual(),indicators:ratings()});
 test('Contrato de visão: foto privada enviada como bytes, saída validada e sem persistência da resposta', async () => {
   let request;
-  const analyzer = new OpenAIPhotoAnalyzer('local-fixture-only', 'gpt-5.4-mini', async (_url, init) => {
-    request = JSON.parse(init.body);
-    return Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(scored()) }] }] });
+  const analyzer = new GeminiPhotoAnalyzer('local-fixture-only', 'gemini-3.5-flash-lite', async params => {
+    request = params;
+    return { status: 'completed', outputs: [{ type: 'text', text: JSON.stringify(scored()) }] };
   });
   const result = await analyzer.analyze(Buffer.from('local-photo'));
   assert.equal(result.fields.shape.value, 'Retangular');
   assert.equal(result.fields.entrance, null);
   assert.equal(result.schemaVersion, 1);
-  assert.equal(result.rubricVersion,1); assert.equal(result.indicators.bodyIntegrity.score,3);
+  assert.equal(result.rubricVersion, 1);
+  assert.equal(result.indicators.bodyIntegrity.score, 3);
+  assert.equal(result.model, 'gemini-3.5-flash-lite');
   assert.equal(request.store, false);
-  assert.equal(request.text.format.strict, true);
-  assert.match(request.input[0].content[1].image_url, /^data:image\/jpeg;base64,/);
+  assert.equal(request.response_format.mime_type, 'application/json');
+  assert.equal(request.input[1].type, 'image');
+  assert.equal(request.input[1].mime_type, 'image/jpeg');
+  assert.ok(typeof request.input[1].data === 'string' && request.input[1].data.length > 0);
   assert.ok(!JSON.stringify(request).includes('https://railway'));
 });
 test('Notas desconhecidas são nulas; foto insuficiente não recebe nota boa de conservação',()=>{
@@ -52,16 +56,18 @@ test('Revisão das fotos reais: inscrições ilegíveis e módulos confundidos c
   assert.equal(parseVisualAnalysis({...visual(),fields:{...visual().fields,visibleModules:field('2')}}).fields.visibleModules.value,'2');
 });
 test('Saldo insuficiente não dispara repetição automática; falha transitória pode repetir', async () => {
-  for (const code of ['insufficient_quota','credit_balance_exhausted']) {
-    const billing = new OpenAIPhotoAnalyzer('fixture-key', undefined, async () => Response.json({ error: { code } }, { status: 429 }));
-    await assert.rejects(billing.analyze(Buffer.from('photo')), error => error instanceof AnalysisError && error.code === 'billing' && !error.retryable);
-  }
-  const transient = new OpenAIPhotoAnalyzer('fixture-key', undefined, async () => new Response('', { status: 503 }));
+  const billing = new GeminiPhotoAnalyzer('fixture-key', undefined, async () => {
+    throw Object.assign(new Error('Billing hard limit reached'), { status: 402 });
+  });
+  await assert.rejects(billing.analyze(Buffer.from('photo')), error => error instanceof AnalysisError && error.code === 'billing' && !error.retryable);
+  const transient = new GeminiPhotoAnalyzer('fixture-key', undefined, async () => {
+    throw Object.assign(new Error('Service unavailable'), { status: 503 });
+  });
   await assert.rejects(transient.analyze(Buffer.from('photo')), error => error.retryable);
 });
 test('Resposta incompleta ou JSON inválido não vira dados de uma ficha', async () => {
-  for (const body of [{ status: 'incomplete', output: [] }, { status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: '{}' }] }] }]) {
-    const analyzer = new OpenAIPhotoAnalyzer('fixture-key', undefined, async () => Response.json(body));
+  for (const body of [{ status: 'incomplete', outputs: [] }, { status: 'completed', outputs: [{ type: 'text', text: '{}' }] }]) {
+    const analyzer = new GeminiPhotoAnalyzer('fixture-key', undefined, async () => body);
     await assert.rejects(analyzer.analyze(Buffer.from('photo')), error => error.code === 'invalid_response');
   }
 });

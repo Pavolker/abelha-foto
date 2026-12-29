@@ -1,9 +1,10 @@
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import type { Config } from './config.js';
 
 export interface PhotoStore {
   put(key: string, photo: Buffer): Promise<void>;
   get(key: string): Promise<Buffer>;
+  delete?(key: string): Promise<void>;
 }
 export class S3Photos implements PhotoStore {
   private readonly client: S3Client;
@@ -23,5 +24,8 @@ export class S3Photos implements PhotoStore {
     const response = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
     if (!response.Body) throw new Error('Foto ausente no armazenamento.');
     return Buffer.from(await response.Body.transformToByteArray());
+  }
+  async delete(key: string) {
+    await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
   }
 }
