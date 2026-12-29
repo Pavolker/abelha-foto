@@ -187,6 +187,7 @@ function render() {
 async function refresh() {
   records = await listBoxes();
   render();
+  void getCachedDiagnosis().then(renderHomeDiagnosis);
   if (currentView === 'diagnosis') void renderDiagnosis();
   if (detailDialog.open && detailId) {
     const current = records.find(record => record.id === detailId);
@@ -287,6 +288,7 @@ async function persistPending() {
     // Success is announced only after the IndexedDB transaction has committed.
     if (saved && pendingOwner === getOwner()) records.unshift(saved);
     render();
+  void getCachedDiagnosis().then(renderHomeDiagnosis);
   if (currentView === 'diagnosis') void renderDiagnosis();
     message(`${name(saved?.number || records[0].number)} criada. Pode fotografar a próxima.`, 'success');
     channel?.postMessage('updated');
@@ -449,27 +451,65 @@ function renderBarList(containerId: string, rows: { label: string; valueText: st
     container.append(item);
   }
 }
-function renderAiDiagnosis(diagnosis: MeliponaryDiagnosis | null) {
-  const card = element('ai-diagnosis-card');
-  if (!diagnosis) { card.hidden = true; return; }
-  card.hidden = false;
-  const badge = element('ai-diagnosis-badge');
+function renderDiagnosisLists(
+  diagnosis: MeliponaryDiagnosis,
+  ids: { badge: string; meta: string; exec: string; strengths: string; risks: string },
+) {
+  const badge = element(ids.badge);
   const statusMap = {
     saudavel: { text: 'Estado geral: Saudável', cls: 'score-3' },
     atencao: { text: 'Estado geral: Atenção', cls: 'score-2' },
     critico: { text: 'Estado geral: Crítico', cls: 'score-1' },
   }[diagnosis.overallStatus];
+  badge.hidden = false;
   badge.textContent = statusMap.text;
   badge.className = `indicator-score ${statusMap.cls}`;
-  element('ai-diagnosis-meta').textContent = `Gerado em ${dateFormat.format(new Date(diagnosis.generatedAt))} · ${diagnosis.totalBoxes} caixas avaliadas (${diagnosis.model}).`;
-  element('ai-diagnosis-exec').textContent = diagnosis.executiveSummary;
+  element(ids.meta).textContent = `Gerado em ${dateFormat.format(new Date(diagnosis.generatedAt))} · ${diagnosis.totalBoxes} caixas avaliadas (${diagnosis.model}).`;
+  element(ids.exec).textContent = diagnosis.executiveSummary;
   const fillList = (id: string, items: string[]) => {
     const ul = element(id);
     ul.replaceChildren();
     for (const text of items) { const li = document.createElement('li'); li.textContent = text; ul.append(li); }
   };
-  fillList('ai-strengths', diagnosis.strengths);
-  fillList('ai-risks', diagnosis.risksAndAlerts);
+  fillList(ids.strengths, diagnosis.strengths);
+  fillList(ids.risks, diagnosis.risksAndAlerts);
+}
+function renderHomeDiagnosis(diagnosis: MeliponaryDiagnosis | null) {
+  const syncState = getSyncState();
+  const btn = element<HTMLButtonElement>('home-run-diagnosis');
+  btn.disabled = diagnosisBusy || !records.length || !syncState.account || !syncState.analysisAvailable || !navigator.onLine;
+  btn.textContent = diagnosis ? 'Atualizar parecer' : 'Gerar parecer do especialista';
+  if (!diagnosis) {
+    element('home-diagnosis-badge').hidden = true;
+    element('home-diagnosis-cols').hidden = true;
+    element('home-diagnosis-meta').textContent = '';
+    element('home-diagnosis-exec').textContent = !records.length
+      ? 'Cadastre as caixas do meliponário para gerar uma avaliação sintética do especialista.'
+      : !syncState.account
+        ? 'Entre na sua conta Google para gerar o parecer sintético do especialista com base em todas as fichas.'
+        : 'Nenhum parecer gerado ainda. Toque em “Gerar parecer do especialista” para avaliar todo o meliponário.';
+    return;
+  }
+  element('home-diagnosis-cols').hidden = false;
+  renderDiagnosisLists(diagnosis, {
+    badge: 'home-diagnosis-badge',
+    meta: 'home-diagnosis-meta',
+    exec: 'home-diagnosis-exec',
+    strengths: 'home-strengths',
+    risks: 'home-risks',
+  });
+}
+function renderAiDiagnosis(diagnosis: MeliponaryDiagnosis | null) {
+  const card = element('ai-diagnosis-card');
+  if (!diagnosis) { card.hidden = true; return; }
+  card.hidden = false;
+  renderDiagnosisLists(diagnosis, {
+    badge: 'ai-diagnosis-badge',
+    meta: 'ai-diagnosis-meta',
+    exec: 'ai-diagnosis-exec',
+    strengths: 'ai-strengths',
+    risks: 'ai-risks',
+  });
   const actions = element('ai-actions');
   actions.replaceChildren();
   for (const item of diagnosis.priorityActions) {
@@ -569,7 +609,9 @@ async function renderDiagnosis() {
     'Nenhuma caixa cadastrada.',
   );
 
-  renderAiDiagnosis(await getCachedDiagnosis());
+  const cached = await getCachedDiagnosis();
+  renderHomeDiagnosis(cached);
+  renderAiDiagnosis(cached);
 }
 function renderZoneCatalog() {
   const editSelect = element<HTMLSelectElement>('edit-zone');
@@ -745,25 +787,34 @@ element('tab-camera').addEventListener('click', () => view('camera'));
 element('tab-gallery').addEventListener('click', () => view('gallery'));
 element('tab-species').addEventListener('click', () => view('species'));
 element('tab-diagnosis').addEventListener('click', () => view('diagnosis'));
-element('run-diagnosis').addEventListener('click', async () => {
+async function triggerDiagnosis() {
   if (diagnosisBusy) return;
   diagnosisBusy = true;
   element<HTMLButtonElement>('run-diagnosis').disabled = true;
+  element<HTMLButtonElement>('home-run-diagnosis').disabled = true;
   element('diagnosis-status').textContent = 'Sincronizando fichas e consultando o especialista Gemini…';
+  element('home-diagnosis-meta').textContent = 'Sincronizando fichas e consultando o especialista Gemini…';
   try {
     const diagnosis = await requestMeliponaryDiagnosis();
+    renderHomeDiagnosis(diagnosis);
     renderAiDiagnosis(diagnosis);
     element('diagnosis-status').textContent = 'Parecer do especialista atualizado.';
   } catch (error) {
-    element('diagnosis-status').textContent = error instanceof Error ? error.message : 'Não foi possível gerar o parecer agora.';
+    const msg = error instanceof Error ? error.message : 'Não foi possível gerar o parecer agora.';
+    element('diagnosis-status').textContent = msg;
+    element('home-diagnosis-meta').textContent = msg;
   } finally {
     diagnosisBusy = false;
     await renderDiagnosis();
   }
-});
+}
+element('run-diagnosis').addEventListener('click', () => void triggerDiagnosis());
+element('home-run-diagnosis').addEventListener('click', () => void triggerDiagnosis());
+element('home-open-diagnosis').addEventListener('click', () => view('diagnosis'));
 element('filter-zone').addEventListener('change', () => {
   activeZoneFilter = element<HTMLSelectElement>('filter-zone').value;
   render();
+  void getCachedDiagnosis().then(renderHomeDiagnosis);
   if (currentView === 'diagnosis') void renderDiagnosis();
 });
 for (const id of ['gallery-map-open', 'open-zone-map']) element(id).addEventListener('click', () => zoneMapDialog.showModal());
@@ -831,7 +882,10 @@ element('signout').addEventListener('click', async () => {
 });
 onSyncChange((state, changed) => {
   void renderAccount(state);
-  if (changed && databaseReady) void refresh().catch(() => message('Não foi possível atualizar a lista. Reabra o aplicativo.', 'error'));
+  if (databaseReady) {
+    if (changed) void refresh().catch(() => message('Não foi possível atualizar a lista. Reabra o aplicativo.', 'error'));
+    else void getCachedDiagnosis().then(renderHomeDiagnosis);
+  }
 });
 element('export').addEventListener('click', () => void exportBackup());
 element('import').addEventListener('click', () => backupInput.click());

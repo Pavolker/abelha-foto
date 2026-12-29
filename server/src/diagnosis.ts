@@ -44,6 +44,17 @@ interface BoxRow {
   analysis_result: AnalysisResult | null;
 }
 
+const SPECIES_NAMES: Record<string, string> = {
+  'tetragona-clavipes': 'Borá (Tetragona clavipes)',
+  'tetragonisca-angustula': 'Jataí (Tetragonisca angustula)',
+  'leurotrigona-muelleri': 'Lambe-Olhos (Leurotrigona muelleri)',
+  'melipona-quadrifasciata': 'Mandaçaia MQA (Melipona quadrifasciata anthidioides)',
+  'scaptotrigona-postica': 'Mandaguari Preta (Scaptotrigona postica)',
+  'plebeia-droryana': 'Mirim Droryana (Plebeia droryana)',
+  'scaptotrigona-bipunctata': 'Tubuna (Scaptotrigona bipunctata)',
+  'melipona-flavolineata': 'Uruçu Amarela (Melipona flavolineata)',
+};
+
 const diagnosisInstructions = `Você é um especialista sênior em meliponicultura (criação racional de abelhas sem ferrão nativas do Brasil).
 Analise os dados consolidados das fichas de todas as caixas de um meliponário e produza um diagnóstico técnico sintético, prático e acionável em português brasileiro.
 
@@ -91,7 +102,7 @@ export class MeliponaryDiagnoser {
 
     const boxesPayload = result.rows.map(row => ({
       caixa: row.number,
-      especie: row.species_id,
+      especie: row.species_id ? (SPECIES_NAMES[row.species_id] || row.species_id) : null,
       zona: row.zone_id,
       origem: row.box_origin,
       dataCriacao: row.box_created_date,

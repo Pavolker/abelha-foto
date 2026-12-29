@@ -49,6 +49,19 @@
     </div>
   </section>
   <section id="gallery-view" aria-label="Minhas caixas">
+    <article id="home-diagnosis-card" class="ai-diagnosis-card home-diagnosis-card">
+      <div class="ai-diagnosis-top"><span class="eyebrow">PARECER DO ESPECIALISTA (GEMINI)</span><span id="home-diagnosis-badge" class="indicator-score" hidden></span></div>
+      <p id="home-diagnosis-meta" class="small"></p>
+      <p id="home-diagnosis-exec" class="ai-exec"></p>
+      <div id="home-diagnosis-cols" class="ai-diagnosis-cols" hidden>
+        <div><h3>Pontos fortes</h3><ul id="home-strengths"></ul></div>
+        <div><h3>Riscos e alertas</h3><ul id="home-risks"></ul></div>
+      </div>
+      <div class="home-diagnosis-actions">
+        <button id="home-run-diagnosis" class="button outlined" type="button">Atualizar parecer</button>
+        <button id="home-open-diagnosis" class="button quiet" type="button">Ver plano de ação e indicadores →</button>
+      </div>
+    </article>
     <div class="gallery-heading"><div><p id="gallery-summary">Nenhuma caixa cadastrada ainda.</p></div><div class="gallery-tools"><select id="filter-zone" aria-label="Filtrar por zona"><option value="">Todas as zonas</option></select><button id="gallery-map-open" class="button outlined" type="button">Mapa das zonas</button><button id="add-more" class="button green"><svg><use href="#camera"/></svg>Fotografar caixas</button></div></div>
     <div id="gallery" class="gallery"></div>
     <div id="gallery-empty" class="gallery-empty"><svg><use href="#box"/></svg><h3>A primeira caixa começa com uma foto.</h3><p>Fotografe suas caixas para encontrá-las aqui.</p><button id="first-photo" class="button green">Cadastrar a primeira caixa<svg><use href="#arrow"/></svg></button></div>
