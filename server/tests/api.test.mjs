@@ -113,13 +113,14 @@ test('API real PostgreSQL: isolamento, repetição de envio, concorrência e fal
       const conflict = await fetch(`${base}/boxes/${id}`, { method: 'PATCH', headers: { ...headers(a), 'Content-Type': 'application/json' }, body: JSON.stringify({ number: 2 }) });
       assert.equal(conflict.status, 409);
       assert.equal((await conflict.json()).code, 'NUMBER_CONFLICT');
-      // Edição válida atualiza número, espécie e anotação
-      const okPatch = await fetch(`${base}/boxes/${id}`, { method: 'PATCH', headers: { ...headers(a), 'Content-Type': 'application/json' }, body: JSON.stringify({ number: 99, userNote: 'Caixa revisada', speciesId: 'melipona-quadrifasciata' }) });
+      // Edição válida atualiza número, espécie, zona e anotação
+      const okPatch = await fetch(`${base}/boxes/${id}`, { method: 'PATCH', headers: { ...headers(a), 'Content-Type': 'application/json' }, body: JSON.stringify({ number: 99, userNote: 'Caixa revisada', speciesId: 'melipona-quadrifasciata', zoneId: 'zona-5' }) });
       assert.equal(okPatch.status, 200);
       const updated = await okPatch.json();
       assert.equal(updated.number, 99);
       assert.equal(updated.userNote, 'Caixa revisada');
       assert.equal(updated.speciesId, 'melipona-quadrifasciata');
+      assert.equal(updated.zoneId, 'zona-5');
       // Exclusão marca deletedAt, remove foto e retorna 404 na foto
       const del = await fetch(`${base}/boxes/${id}`, { method: 'DELETE', headers: headers(a) });
       assert.equal(del.status, 204);

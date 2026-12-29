@@ -37,6 +37,7 @@ export async function migrate(pool: Pool, auth: Auth) {
       ALTER TABLE boxes ADD COLUMN IF NOT EXISTS analysis_rubric_requested integer NOT NULL DEFAULT 0;
       ALTER TABLE boxes ADD COLUMN IF NOT EXISTS user_note text;
       ALTER TABLE boxes ADD COLUMN IF NOT EXISTS species_id text;
+      ALTER TABLE boxes ADD COLUMN IF NOT EXISTS zone_id text;
       ALTER TABLE boxes ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
       CREATE INDEX IF NOT EXISTS boxes_analysis_queue ON boxes(analysis_available_at) WHERE analysis_status IN ('queued','processing') AND deleted_at IS NULL;
       CREATE TABLE IF NOT EXISTS analysis_usage (

@@ -3,6 +3,7 @@ import { getSyncState, initSync, kickSync, onSyncChange, signInGoogle, signOut, 
 import { analysisLabels, isAnalysisResult, visibleObservation } from './analysis.js';
 import { indicatorLabels, indicatorCaption, visibleIndicator } from './indicators.js';
 import { BEE_SPECIES, findSpecies, type BeeSpecies } from './species.js';
+import { TERRITORY_MAP_IMAGE, TERRITORY_ZONES, findZone } from './zones.js';
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -16,6 +17,7 @@ const backupInput = element<HTMLInputElement>('backup-input');
 const frame = element('camera-frame');
 const detailDialog = element<HTMLDialogElement>('detail-dialog');
 const speciesDialog = element<HTMLDialogElement>('species-dialog');
+const zoneMapDialog = element<HTMLDialogElement>('zone-map-dialog');
 const backupDialog = element<HTMLDialogElement>('backup-dialog');
 const accountDialog = element<HTMLDialogElement>('account-dialog');
 const channel = 'BroadcastChannel' in window ? new BroadcastChannel('caixa-records') : undefined;
@@ -32,6 +34,7 @@ let accountBusy = false;
 let detailURL: string | undefined;
 let detailId: string | undefined;
 let analysisBusy = false;
+let activeZoneFilter = '';
 let renderURLs: string[] = [];
 let exportURL: string | undefined;
 const dateFormat = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -82,13 +85,19 @@ function render() {
   renderURLs = [];
   element('total').textContent = String(records.length);
   element('next-name').textContent = name((records[0]?.number || 0) + 1);
-  element('gallery-summary').textContent = records.length ? `${countLabel(records.length)} · toque na foto para abrir a ficha.` : 'Nenhuma caixa cadastrada ainda.';
+  const visibleRecords = activeZoneFilter ? records.filter(record => record.zoneId === activeZoneFilter) : records;
+  const activeZone = findZone(activeZoneFilter);
+  element('gallery-summary').textContent = records.length
+    ? activeZone
+      ? `${visibleRecords.length} de ${countLabel(records.length)} na ${activeZone.name} · toque na foto para abrir a ficha.`
+      : `${countLabel(records.length)} · toque na foto para abrir a ficha.`
+    : 'Nenhuma caixa cadastrada ainda.';
   element('backup-count').textContent = `${countLabel(records.length)} neste dispositivo`;
   element<HTMLButtonElement>('export').disabled = records.length === 0 || !databaseReady;
   element('gallery-empty').hidden = records.length > 0;
   const gallery = element('gallery');
   gallery.replaceChildren();
-  for (const record of records) {
+  for (const record of visibleRecords) {
     const button = document.createElement('button');
     button.className = 'box-card';
     button.setAttribute('aria-label', `Abrir ficha da ${name(record.number)}`);
@@ -109,6 +118,13 @@ function render() {
     analysisBadge.className = 'analysis-badge';
     analysisBadge.textContent = record.analysisStatus === 'completed' ? 'Ficha preenchida por foto' : record.analysisStatus === 'processing' ? 'Analisando foto…' : record.analysisStatus === 'failed' ? 'Análise pendente' : 'Dados visuais pendentes';
     text.append(title, date);
+    const zone = findZone(record.zoneId);
+    if (zone) {
+      const zn = document.createElement('span');
+      zn.className = 'card-zone';
+      zn.textContent = zone.name;
+      text.append(zn);
+    }
     const species = findSpecies(record.speciesId);
     if (species) {
       const sp = document.createElement('span');
@@ -311,6 +327,7 @@ function openDetail(record: BoxRecord) {
   element('detail-date').textContent = `Cadastrada em ${dateFormat.format(new Date(record.createdAt))}, às ${timeFormat.format(new Date(record.createdAt))}.`;
   element('detail-storage').textContent = record.syncedAt ? 'Neste aparelho e na sua conta' : 'Salva neste aparelho';
   element<HTMLInputElement>('edit-number').value = String(record.number);
+  element<HTMLSelectElement>('edit-zone').value = record.zoneId || '';
   element<HTMLSelectElement>('edit-species').value = record.speciesId || '';
   element('open-box-species').hidden = !findSpecies(record.speciesId);
   element<HTMLTextAreaElement>('edit-note').value = record.userNote || '';
@@ -387,6 +404,32 @@ function openSpecies(species: BeeSpecies) {
   element('species-aspects').textContent = species.generalAspects;
   element<HTMLAnchorElement>('species-source').href = species.sourceUrl;
   speciesDialog.showModal();
+}
+function renderZoneCatalog() {
+  const editSelect = element<HTMLSelectElement>('edit-zone');
+  const filterSelect = element<HTMLSelectElement>('filter-zone');
+  const legend = element('zone-map-legend');
+  legend.replaceChildren();
+  element<HTMLImageElement>('zone-map-image').src = TERRITORY_MAP_IMAGE;
+  for (const zone of TERRITORY_ZONES) {
+    const editOpt = document.createElement('option');
+    editOpt.value = zone.id;
+    editOpt.textContent = `${zone.name} — ${zone.description}`;
+    editSelect.append(editOpt);
+
+    const filterOpt = document.createElement('option');
+    filterOpt.value = zone.id;
+    filterOpt.textContent = zone.name;
+    filterSelect.append(filterOpt);
+
+    const row = document.createElement('div');
+    const dt = document.createElement('dt');
+    dt.textContent = zone.name;
+    const dd = document.createElement('dd');
+    dd.textContent = zone.description;
+    row.append(dt, dd);
+    legend.append(row);
+  }
 }
 function renderSpeciesCatalog() {
   element('species-total').textContent = String(BEE_SPECIES.length);
@@ -490,7 +533,8 @@ async function importBackup(file: File) {
       const preferredNumber = typeof raw.number === 'number' && Number.isSafeInteger(raw.number) && raw.number > 0 && raw.number < 1_000_000_000 ? raw.number : undefined;
       const userNote = typeof raw.userNote === 'string' && raw.userNote.trim() ? raw.userNote.trim().slice(0, 500) : undefined;
       const speciesId = typeof raw.speciesId === 'string' && findSpecies(raw.speciesId) ? raw.speciesId : undefined;
-      restored.push({ id: raw.id, createdAt: new Date(raw.createdAt).toISOString(), preferredNumber, userNote, speciesId, ...photo, analysis: isAnalysisResult(raw.analysis) ? raw.analysis : undefined });
+      const zoneId = typeof raw.zoneId === 'string' && findZone(raw.zoneId) ? raw.zoneId : undefined;
+      restored.push({ id: raw.id, createdAt: new Date(raw.createdAt).toISOString(), preferredNumber, userNote, speciesId, zoneId, ...photo, analysis: isAnalysisResult(raw.analysis) ? raw.analysis : undefined });
       known.add(raw.id);
     }
     const saved = await addRecords(restored);
@@ -525,6 +569,11 @@ element('discard-photo').addEventListener('click', () => {
 element('tab-camera').addEventListener('click', () => view('camera'));
 element('tab-gallery').addEventListener('click', () => view('gallery'));
 element('tab-species').addEventListener('click', () => view('species'));
+element('filter-zone').addEventListener('change', () => {
+  activeZoneFilter = element<HTMLSelectElement>('filter-zone').value;
+  render();
+});
+for (const id of ['gallery-map-open', 'open-zone-map']) element(id).addEventListener('click', () => zoneMapDialog.showModal());
 element('edit-species').addEventListener('change', () => {
   const selected = findSpecies(element<HTMLSelectElement>('edit-species').value);
   element('open-box-species').hidden = !selected;
@@ -602,11 +651,12 @@ element('save-edit').addEventListener('click', async () => {
   const status = element('edit-status');
   const rawNumber = Number(element<HTMLInputElement>('edit-number').value);
   const note = element<HTMLTextAreaElement>('edit-note').value;
+  const zoneId = element<HTMLSelectElement>('edit-zone').value || null;
   const speciesId = element<HTMLSelectElement>('edit-species').value || null;
   saveButton.disabled = true;
   status.textContent = 'Salvando…';
   try {
-    const updated = await updateRecord(detailId, { number: rawNumber, userNote: note, speciesId });
+    const updated = await updateRecord(detailId, { number: rawNumber, userNote: note, zoneId, speciesId });
     await refresh();
     element('detail-title').textContent = name(updated.number);
     status.textContent = 'Alterações salvas.';
@@ -684,6 +734,7 @@ async function setupOffline() {
   } catch { status.textContent = 'Abra com conexão para preparar o uso offline'; }
 }
 async function init() {
+  renderZoneCatalog();
   renderSpeciesCatalog();
   controls();
   try {

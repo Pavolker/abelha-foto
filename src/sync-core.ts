@@ -36,6 +36,7 @@ export function isCloudBox(value: unknown): value is CloudBox {
     && typeof record.version === 'string' && /^\d{1,18}$/.test(record.version)
     && (record.userNote === undefined || record.userNote === null || typeof record.userNote === 'string')
     && (record.speciesId === undefined || record.speciesId === null || typeof record.speciesId === 'string')
+    && (record.zoneId === undefined || record.zoneId === null || typeof record.zoneId === 'string')
     && (record.deletedAt === undefined || record.deletedAt === null || (typeof record.deletedAt === 'string' && Number.isFinite(Date.parse(record.deletedAt))))
     && (record.analysisStatus === undefined || ['queued','processing','completed','failed'].includes(String(record.analysisStatus)))
     && (record.analysis == null || isAnalysisResult(record.analysis));
@@ -55,7 +56,7 @@ export async function synchronize(ownerId: string, transport: SyncTransport, cha
     if (!current || current.syncedAt) continue;
     let receipt = await transport.upload(current);
     if (!isCloudBox(receipt) || receipt.id !== entry.id) throw new Error('Resposta de sincronização inválida.');
-    if ((current.userNote || current.speciesId) && transport.update && (receipt.userNote !== current.userNote || receipt.speciesId !== current.speciesId)) {
+    if ((current.userNote || current.speciesId || current.zoneId) && transport.update && (receipt.userNote !== current.userNote || receipt.speciesId !== current.speciesId || receipt.zoneId !== current.zoneId)) {
       receipt = await transport.update(current);
       if (!isCloudBox(receipt) || receipt.id !== entry.id) throw new Error('Resposta de sincronização inválida.');
     }

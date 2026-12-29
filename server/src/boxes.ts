@@ -8,19 +8,19 @@ export class NumberConflictError extends Error {
 export interface CloudBox {
   id: string; number: number; createdAt: string; width: number; height: number;
   bytes: number; version: string; syncedAt: string;
-  userNote?: string | null; speciesId?: string | null; deletedAt?: string | null;
+  userNote?: string | null; speciesId?: string | null; zoneId?: string | null; deletedAt?: string | null;
   analysisStatus: AnalysisStatus; analysis: AnalysisResult | null; analysisError: AnalysisErrorCode | null;
 }
 interface Row {
   id: string; number: number; captured_at: Date; width: number; height: number;
   bytes: number; version: string; synced_at: Date; object_key: string;
-  user_note: string | null; species_id: string | null; deleted_at: Date | null;
+  user_note: string | null; species_id: string | null; zone_id: string | null; deleted_at: Date | null;
   analysis_status: AnalysisStatus; analysis_result: AnalysisResult | null; analysis_error: AnalysisErrorCode | null;
 }
 const serialize = (row: Row): CloudBox => ({
   id: row.id, number: row.number, createdAt: row.captured_at.toISOString(), width: row.width, height: row.height,
   bytes: row.bytes, version: row.version, syncedAt: row.synced_at.toISOString(),
-  userNote: row.user_note, speciesId: row.species_id, deletedAt: row.deleted_at ? row.deleted_at.toISOString() : null,
+  userNote: row.user_note, speciesId: row.species_id, zoneId: row.zone_id, deletedAt: row.deleted_at ? row.deleted_at.toISOString() : null,
   analysisStatus: row.analysis_status,
   analysis: row.analysis_result ? normalizeAnalysisResult(structuredClone(row.analysis_result)) : null,
   analysisError: row.analysis_error,
@@ -69,7 +69,7 @@ export class BoxRepository {
     if (!result.rows[0]) return null;
     return this.photos.get(result.rows[0].object_key);
   }
-  async update(clientId: string, id: string, input: { number?: number; userNote?: string | null; speciesId?: string | null }): Promise<CloudBox | null> {
+  async update(clientId: string, id: string, input: { number?: number; userNote?: string | null; speciesId?: string | null; zoneId?: string | null }): Promise<CloudBox | null> {
     const tx = await this.pool.connect();
     try {
       await tx.query('BEGIN');
@@ -84,8 +84,9 @@ export class BoxRepository {
       }
       const nextNote = input.userNote === undefined ? current.rows[0].user_note : input.userNote;
       const nextSpecies = input.speciesId === undefined ? current.rows[0].species_id : input.speciesId;
-      const updated = await tx.query<Row>(`UPDATE boxes SET number=$3,user_note=$4,species_id=$5,version=nextval(pg_get_serial_sequence('boxes','version')),synced_at=now()
-        WHERE client_id=$1 AND id=$2 RETURNING *`, [clientId, id, nextNumber, nextNote, nextSpecies]);
+      const nextZone = input.zoneId === undefined ? current.rows[0].zone_id : input.zoneId;
+      const updated = await tx.query<Row>(`UPDATE boxes SET number=$3,user_note=$4,species_id=$5,zone_id=$6,version=nextval(pg_get_serial_sequence('boxes','version')),synced_at=now()
+        WHERE client_id=$1 AND id=$2 RETURNING *`, [clientId, id, nextNumber, nextNote, nextSpecies, nextZone]);
       await tx.query('COMMIT');
       return serialize(updated.rows[0]);
     } catch (error) {

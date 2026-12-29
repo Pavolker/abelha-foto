@@ -4,6 +4,7 @@ import 'fake-indexeddb/auto';
 import { addRecords, deleteRecord, getBox, getPendingDeletes, listBoxes, setOwner, updateRecord } from '../dist/store.js';
 import { synchronize } from '../dist/sync-core.js';
 import { BEE_SPECIES, findSpecies } from '../dist/species.js';
+import { TERRITORY_ZONES, findZone } from '../dist/zones.js';
 
 const photo = (label = 'img') => new Blob([label], { type: 'image/jpeg' });
 const owner = 'user-lifecycle';
@@ -23,10 +24,13 @@ test('Edição local de número/anotação e exclusão sincronizam sem duplicar 
   // Atualiza anotação, espécie e número livre localmente
   assert.equal(BEE_SPECIES.length, 8);
   assert.equal(findSpecies('tetragonisca-angustula')?.commonName, 'Jataí');
-  const updated = await updateRecord(secondId, { number: 10, userNote: 'Jataí canto norte', speciesId: 'tetragonisca-angustula' }, owner);
+  assert.equal(TERRITORY_ZONES.length, 5);
+  assert.equal(findZone('zona-5')?.name, 'Zona 5');
+  const updated = await updateRecord(secondId, { number: 10, userNote: 'Jataí canto norte', speciesId: 'tetragonisca-angustula', zoneId: 'zona-5' }, owner);
   assert.equal(updated.number, 10);
   assert.equal(updated.userNote, 'Jataí canto norte');
   assert.equal(updated.speciesId, 'tetragonisca-angustula');
+  assert.equal(updated.zoneId, 'zona-5');
 
   // Exclui ficha ainda não sincronizada: não entra em pendingDeletes
   await deleteRecord(firstId, owner);
@@ -49,7 +53,7 @@ test('Edição local de número/anotação e exclusão sincronizam sem duplicar 
     },
     async update(record) {
       const current = cloud.get(record.id);
-      const saved = { ...current, number: record.number, userNote: record.userNote ?? null, speciesId: record.speciesId ?? null, version: String(version++), syncedAt: new Date().toISOString() };
+      const saved = { ...current, number: record.number, userNote: record.userNote ?? null, speciesId: record.speciesId ?? null, zoneId: record.zoneId ?? null, version: String(version++), syncedAt: new Date().toISOString() };
       cloud.set(record.id, saved);
       return saved;
     },
@@ -69,6 +73,7 @@ test('Edição local de número/anotação e exclusão sincronizam sem duplicar 
   assert.equal(synced?.number, 10);
   assert.equal(synced?.userNote, 'Jataí canto norte');
   assert.equal(synced?.speciesId, 'tetragonisca-angustula');
+  assert.equal(synced?.zoneId, 'zona-5');
   assert.ok(synced?.syncedAt);
 
   // Edita após sincronização e envia PATCH na próxima sincronização
