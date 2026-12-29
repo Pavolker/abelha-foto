@@ -464,7 +464,7 @@ function renderDiagnosisLists(
   badge.hidden = false;
   badge.textContent = statusMap.text;
   badge.className = `indicator-score ${statusMap.cls}`;
-  element(ids.meta).textContent = `Gerado em ${dateFormat.format(new Date(diagnosis.generatedAt))} · ${diagnosis.totalBoxes} caixas avaliadas (${diagnosis.model}).`;
+  element(ids.meta).textContent = `Gerado em ${dateFormat.format(new Date(diagnosis.generatedAt))} · ${diagnosis.totalBoxes} caixas avaliadas.`;
   element(ids.exec).textContent = diagnosis.executiveSummary;
   const fillList = (id: string, items: string[]) => {
     const ul = element(id);
