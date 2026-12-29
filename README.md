@@ -1,6 +1,10 @@
 # Caixa — protótipo de cadastro por foto
 
-Uma foto cria a ficha, com número e data automáticos. A câmera continua aberta para a próxima caixa. Não há formulário, conta ou reconhecimento de espécie.
+Uma foto cria a ficha, com número e data automáticos. A câmera continua aberta para a próxima caixa. Nenhum formulário é exigido para cadastrar a caixa; o acesso à conta serve para sincronizar os aparelhos.
+
+Nesta branch, o acesso opcional com Google e a sincronização estão implementados em Node.js/TypeScript + PostgreSQL + bucket privado no Railway. A infraestrutura e as credenciais Google já estão configuradas; a interface com sincronização está publicada e o login real e a sincronização de quatro fotos entre celular e computador foram conferidos. Veja [a arquitetura, a configuração e o que foi testado](docs/SINCRONIZACAO.md).
+
+O estágio 2 acrescenta preenchimento visual da ficha em segundo plano, com campos desconhecidos preservados e confiança indicada. As quatro fotos reais já foram analisadas. A ficha agora inclui indicadores externos com notas 3/Bom, 2/Regular, 1/Ruim e estados não avaliável/não aplicável. Veja [os campos, limites e validação da análise real](docs/ANALISE-FOTOS.md).
 
 Repositório: https://github.com/Pavolker/abelha-foto
 
@@ -16,13 +20,15 @@ As fotos e fichas dos usuários permanecem no dispositivo. Publicar uma nova ver
 
 ## Abrir no computador
 
-A pasta `dist/` já contém a versão compilada. Com Node.js 22 ou superior instalado, abra um terminal nesta pasta e execute:
+Com Node.js 22 ou superior instalado, abra um terminal nesta pasta. Ao baixar o código pelo GitHub, compile primeiro:
 
 ```sh
+npm ci
+npm run build
 npm start
 ```
 
-Acesse http://localhost:4173 e permita a câmera. Também é possível testar com o botão **Usar foto**, que seleciona uma imagem existente. Para executar a versão já compilada não é necessário instalar dependências.
+Acesse http://localhost:4173 e permita a câmera. Também é possível testar com o botão **Usar foto**, que seleciona uma imagem existente. Se estiver usando um pacote que já inclui `dist/`, basta executar `npm start`.
 
 Não abra `index.html` por duplo clique: a câmera e o funcionamento da PWA precisam de um servidor local ou HTTPS.
 
@@ -48,15 +54,15 @@ Para instalar, use “Adicionar à tela de início” ou “Instalar aplicativo�
 
 ## Dados e limites
 
-Fotos e fichas ficam no navegador e dispositivo usados. Não existe envio para servidor, sincronização entre aparelhos ou cópia em nuvem. Limpar os dados do navegador pode apagar as fichas. O app solicita armazenamento persistente após salvar, mas o navegador decide se concede. Use **Backup → Baixar backup** e guarde o arquivo fora do aplicativo.
+Sem conta conectada, fotos e fichas ficam no navegador e dispositivo usados. Com o backend configurado e uma conta Google conectada, o app envia as novas fichas e fotos e recebe as dos outros aparelhos. As fichas anteriores à conexão são vinculadas pelo botão “Enviar fichas deste aparelho”. Limpar os dados do navegador pode apagar cópias ainda não enviadas. O app solicita armazenamento persistente após salvar, mas o navegador decide se concede. O backup exportável continua disponível.
 
-Cada domínio, porta ou perfil do navegador tem seus próprios dados. `localhost` e `127.0.0.1`, por exemplo, são espaços distintos. Migrar para outro endereço exige exportar e restaurar o backup.
+Cada domínio, porta ou perfil do navegador tem seu próprio cache. `localhost` e `127.0.0.1`, por exemplo, são espaços distintos. Fichas já sincronizadas são recuperadas da conta ao entrar. Fichas ainda locais precisam ser vinculadas e enviadas no endereço onde foram cadastradas, ou transferidas por backup.
 
 Limites deste protótipo: imagem de entrada até 30 MB, backup até 100 MB e 2.000 fichas por importação. Fotos não suportadas pelo navegador, como alguns arquivos HEIC, devem ser convertidas para JPG, PNG ou WebP. Não há edição, exclusão, reconhecimento visual de uma caixa já cadastrada ou prevenção de fotografar a mesma caixa duas vezes.
 
 ## Desenvolvimento
 
-TypeScript em modo estrito, HTML e CSS, sem framework e sem dependências de execução. O projeto inclui o compilador TypeScript e fake-indexeddb como dependências de desenvolvimento. O service worker, manifesto e ícones são locais; não há fonte, biblioteca ou serviço de terceiros carregado pela interface.
+Frontend em TypeScript estrito, HTML e CSS, sem framework ou dependência de execução. O backend em `server/` usa Express, Better Auth, PostgreSQL e SDK S3. O service worker, manifesto e ícones são locais. Os testes de IndexedDB usam fake-indexeddb; os testes de API exigem um PostgreSQL de testes isolado.
 
 ```sh
 npm ci

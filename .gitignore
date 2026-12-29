@@ -3,3 +3,9 @@ node_modules/
 dist/
 .netlify/
 *.log
+.env
+.env.*
+!.env.example
+.railway/*
+!.railway/railway.ts
+!.railway/README.md
