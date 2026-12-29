@@ -120,7 +120,9 @@ export class GeminiPhotoAnalyzer implements PhotoAnalyzer {
       }, { signal: AbortSignal.timeout(90_000) });
     } catch (error) {
       const status = typeof error === 'object' && error !== null && 'status' in error ? Number((error as { status?: unknown }).status) : 0;
-      const message = error instanceof Error ? error.message.toLowerCase() : '';
+      const rawMessage = error instanceof Error ? error.message : String(error);
+      console.error(`Erro na análise Gemini (model=${this.model}, status=${status}): ${rawMessage.slice(0, 300)}`);
+      const message = rawMessage.toLowerCase();
       if (status === 402 || /billing|credit|payment|hard_limit/.test(message)) throw new AnalysisError('billing');
       throw new AnalysisError('unavailable', status === 0 || status === 429 || status >= 500);
     }
