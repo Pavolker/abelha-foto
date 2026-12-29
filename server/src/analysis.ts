@@ -127,11 +127,15 @@ export class GeminiPhotoAnalyzer implements PhotoAnalyzer {
       throw new AnalysisError('unavailable', status === 0 || status === 429 || status >= 500);
     }
     try {
-      if (response.status && response.status !== 'completed') throw new Error('Resposta incompleta');
+      if (response.status && response.status !== 'completed') throw new Error(`Status ${response.status}`);
       const text = response.output_text ?? (response.outputs || []).filter(item => item.type === 'text').map(item => item.text || '').join('');
       if (!text) throw new Error('Resposta vazia');
       const parsed = parseScoredAnalysis(JSON.parse(text));
       return { ...parsed, schemaVersion: 1, rubricVersion: 1, analyzedAt: new Date().toISOString(), model: this.model };
-    } catch { throw new AnalysisError('invalid_response'); }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      console.error(`Resposta inválida do Gemini (model=${this.model}): ${msg.slice(0, 300)}`);
+      throw new AnalysisError('invalid_response');
+    }
   }
 }
